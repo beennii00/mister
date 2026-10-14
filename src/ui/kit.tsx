@@ -1,48 +1,9 @@
-import { useEffect, useId, type ReactNode } from 'react';
-import type { ClubIdentity, Player } from '../game/types';
+import { useEffect, type ReactNode } from 'react';
+import type { Player } from '../game/types';
 import { FLAGS } from '../game/data';
 
-// ——— Escudos SVG generados ———
-const SHIELD = 'M50 3 L93 15 V50 C93 77 74 92 50 98 C26 92 7 77 7 50 V15 Z';
-
-function luminance(hex: string) {
-  const n = parseInt(hex.slice(1), 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-}
-
-export function Crest({ club, size = 40, className }: { club: Pick<ClubIdentity, 'colors' | 'pattern' | 'short'>; size?: number; className?: string }) {
-  const id = useId().replace(/:/g, '');
-  const [a, b] = club.colors;
-  const pattern = (() => {
-    switch (club.pattern) {
-      case 'stripes': return [18, 42, 66].map((x) => <rect key={x} x={x} y="0" width="12" height="100" fill={b} />);
-      case 'hoops': return [22, 46, 70].map((y) => <rect key={y} x="0" y={y} width="100" height="12" fill={b} />);
-      case 'halves': return <rect x="50" y="0" width="50" height="100" fill={b} />;
-      case 'sash': return <polygon points="0,18 22,0 100,78 100,100 82,100 0,30" fill={b} />;
-      case 'chevron': return <polygon points="0,30 50,62 100,30 100,48 50,80 0,48" fill={b} />;
-      case 'quarters': return <><rect x="50" y="0" width="50" height="50" fill={b} /><rect x="0" y="50" width="50" height="50" fill={b} /></>;
-      case 'cross': return <><rect x="42" y="0" width="16" height="100" fill={b} /><rect x="0" y="38" width="100" height="16" fill={b} /></>;
-      default: return null;
-    }
-  })();
-  const band = luminance(a) > 0.6 ? '#141816' : 'rgba(8,10,9,0.78)';
-  return (
-    <svg className={className} width={size} height={size} viewBox="0 0 100 100" role="img" aria-label={`Escudo ${club.short}`}>
-      <defs><clipPath id={`s${id}`}><path d={SHIELD} /></clipPath></defs>
-      <g clipPath={`url(#s${id})`}>
-        <rect width="100" height="100" fill={a} />
-        {pattern}
-        {size >= 30 && <rect x="0" y="40" width="100" height="22" fill={band} />}
-      </g>
-      <path d={SHIELD} fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="3" />
-      <path d={SHIELD} fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1" transform="translate(50 50) scale(0.9) translate(-50 -50)" />
-      {size >= 30 && (
-        <text x="50" y="57" textAnchor="middle" fontFamily="'Barlow Condensed', sans-serif" fontWeight="800" fontSize="17" letterSpacing="1.5" fill="#f4f1e8">{club.short}</text>
-      )}
-    </svg>
-  );
-}
+// Los escudos son pixel art generado (art.tsx); se reexportan aquí para no tocar cada pantalla.
+export { Crest } from './art';
 
 // ——— Iconos lineales propios ———
 const ICONS: Record<string, ReactNode> = {

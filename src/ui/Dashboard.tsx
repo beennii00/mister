@@ -1,11 +1,13 @@
 import type { Career, Club } from '../game/types';
 import { CLUB_TRAIT, LEAGUE_NAME } from '../game/data';
 import { club as clubOf, hasPlayed, nextFixture, objectiveLabel, positionLabel, positionOf, table, totalMatchdays, userClub } from '../game/league';
-import { autoLineup, lineupPlayers, teamIndex, type TeamIndex } from '../game/team';
+import { APPROACHES, autoLineup, lineupPlayers, teamIndex, type TeamIndex } from '../game/team';
 import { fmtMoney, teamMorale, wageBill } from '../game/common';
 import { CHALLENGES } from '../game/progression';
 import type { Screen } from './Shell';
-import { AiBadge, Crest, FormChips, Icon, Meter, SectionHead, Tag } from './kit';
+import { AiBadge, Crest, FormChips, Icon, Meter, seasonLabel } from './kit';
+import { PlayerFace, Stadium } from './art';
+import { dangerMan, matchupHint } from './Matchday';
 
 const NEWS_LABEL: Record<string, string> = {
   cronica: 'Crónica', mercado: 'Mercado', junta: 'Junta', vestuario: 'Vestuario', liga: 'Liga', rumor: 'Rumor',
@@ -32,6 +34,16 @@ export function Compare({ a, b, label, fmt = (v: number) => v.toFixed(0) }: { a:
   );
 }
 
+/** Lo que dice el palco según la confianza: la cita de portada cuando la noticia no trae una. */
+function boardQuote(c: Career, club: string): { text: string; by: string } {
+  const conf = c.board.confidence;
+  const text = conf >= 70 ? 'El proyecto va en la dirección correcta. El míster tiene toda nuestra confianza.'
+    : conf >= 45 ? 'Confiamos en el trabajo del cuerpo técnico, pero el objetivo no se negocia.'
+      : conf >= 30 ? 'Los resultados tienen que llegar ya. La paciencia de esta casa tiene un límite.'
+        : 'Nadie está por encima del club. Tampoco el entrenador.';
+  return { text, by: `Presidencia del ${club}` };
+}
+
 export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void }) {
   const me = userClub(career);
   const tbl = table(career);
@@ -42,17 +54,19 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
   const myIdx = idxFor(career, me);
   const oppIdx = opp ? idxFor(career, opp) : null;
   const myRow = tbl.find((r) => r.clubId === me.id)!;
-  const oppRow = opp ? tbl.find((r) => r.clubId === opp.id)! : null;
   const target = career.board.target;
   const onTrack = pos <= target;
   const lead = career.news[0];
   const others = career.news.slice(1, 4);
-  const recent = [...career.results].reverse().slice(0, 5);
+  const recent = [...career.results].reverse().slice(0, 4);
   const upcoming = career.fixtures.filter((f) => f.md >= career.md && (f.home === me.id || f.away === me.id)).slice(fx ? 1 : 0, 4);
   const morale = teamMorale(me.squad);
   const injured = me.squad.filter((p) => p.out).length;
+  const quote = lead?.quote ?? boardQuote(career, me.name);
+  const total = totalMatchdays(career);
+  const pendingDecision = career.events.length > 0 && !career.pendingMatch;
 
-  // Mini clasificación: líder + entorno del usuario
+  // Columna de clasificación: líder + entorno del usuario + colista
   const around = tbl.map((r, i) => ({ ...r, pos: i + 1 })).filter((r) => r.pos <= 2 || Math.abs(r.pos - pos) <= 2 || r.pos === tbl.length);
   const shown = [...new Map(around.map((r) => [r.clubId, r])).values()].slice(0, 7);
 
@@ -66,7 +80,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
   const lastNet = keys.length ? byMd.get(keys[keys.length - 1])! : 0;
 
   return (
-    <div className="dash">
+    <div className="portada">
       {career.offers.length > 0 && (
         <button className="alert-bar" onClick={() => go('fichajes')}>
           <Icon name="transfers" size={16} />
@@ -75,173 +89,207 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
         </button>
       )}
 
-      <section className="hero-match">
-        <div className="hero-pitch" aria-hidden="true" />
-        {fx && opp && oppIdx ? (
-          <>
-            <div className="hero-top">
-              <span className="kicker">Próximo partido · Jornada {fx.md} · {LEAGUE_NAME}</span>
-              <span className="hero-venue">{home ? me.stadium : opp.stadium} · {home ? 'Local' : 'Visitante'}</span>
-            </div>
-            <div className="hero-teams">
-              <div className="hero-team">
-                <Crest club={home ? me : opp} size={84} />
-                <b>{(home ? me : opp).name}</b>
-                <span>{positionLabel(career, (home ? me : opp).id)} · <FormChips form={(home ? myRow : oppRow!).form} /></span>
+      <header className="pt-mast">
+        <span className="pt-mast-side">Temporada {seasonLabel(career.year)} · Jornada {Math.min(career.md, total)} de {total}</span>
+        <h2 className="pt-mast-name">Gaceta de {me.city}</h2>
+        <span className="pt-mast-side pt-right">{LEAGUE_NAME} · Edición del míster {career.manager}</span>
+      </header>
+
+      <div className="pt-front">
+        <article className="pt-lead">
+          {lead ? (
+            <>
+              <span className="pt-kicker">{NEWS_LABEL[lead.kind]} · Jornada {lead.md} <AiBadge ai={lead.ai} /></span>
+              <h3 className="pt-headline">{lead.title}</h3>
+              <p className="pt-standfirst">{lead.body.split('\n\n')[0]}</p>
+            </>
+          ) : (
+            <>
+              <span className="pt-kicker">Portada</span>
+              <h3 className="pt-headline">Arranca la era de {career.manager} en {me.name}</h3>
+            </>
+          )}
+          <blockquote className="pt-quote">
+            <p>«{quote.text}»</p>
+            <cite>{quote.by}</cite>
+          </blockquote>
+          <button className="link" onClick={() => go('noticias')}>Leer en la sala de prensa <Icon name="arrowUp" size={12} className="rot90" /></button>
+          {others.length > 0 && (
+            <ul className="pt-also" aria-label="También en la Gaceta">
+              {others.slice(0, 3).map((n) => (
+                <li key={n.id}>
+                  <button onClick={() => go('noticias')}>
+                    <span className="pt-brief-kind">{NEWS_LABEL[n.kind]} <AiBadge ai={n.ai} /></span>
+                    <b>{n.title}</b>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </article>
+
+        <aside className="poster" aria-label="Próxima jornada">
+          {fx && opp && oppIdx ? (
+            <>
+              <Stadium club={home ? me : opp} className="poster-stadium" />
+              <div className="poster-head"><span>Próxima jornada</span><b>J{fx.md}</b></div>
+              <div className="poster-teams">
+                {[home ? me : opp, home ? opp : me].map((cl, i) => (
+                  <div key={cl.id} className="poster-team">
+                    <Crest club={cl} size={78} />
+                    <b>{cl.name}</b>
+                    <span>{positionLabel(career, cl.id)} · <FormChips form={tbl.find((r) => r.clubId === cl.id)!.form} /></span>
+                    {i === 0 && <span className="poster-vs" aria-hidden="true">vs</span>}
+                  </div>
+                ))}
               </div>
-              <div className="hero-vs">
-                <span>VS</span>
-                <button className={`btn btn-play btn-xl ${career.events.length && !career.pendingMatch ? 'btn-pending' : ''}`} onClick={onPlay}>
-                  {career.pendingMatch ? <><Icon name="play" size={16} /> Continuar partido</> : career.events.length ? <><Icon name="alert" size={18} /> Decisión pendiente</> : <><Icon name="play" size={16} /> Jugar partido</>}
+              <p className="poster-venue">{home ? me.stadium : opp.stadium} · {home ? 'En casa' : 'A domicilio'}</p>
+              <div className="poster-cmp">
+                <Compare label="Ataque" a={home ? myIdx.atk : oppIdx.atk} b={home ? oppIdx.atk : myIdx.atk} />
+                <Compare label="Medio" a={home ? myIdx.mid : oppIdx.mid} b={home ? oppIdx.mid : myIdx.mid} />
+                <Compare label="Defensa" a={home ? myIdx.def : oppIdx.def} b={home ? oppIdx.def : myIdx.def} />
+              </div>
+              <Scout career={career} opp={opp} />
+              <div className="poster-cta">
+                <button className={`btn btn-xl ${pendingDecision ? 'btn-pending' : 'btn-play'}`} onClick={onPlay}>
+                  {career.pendingMatch ? <><Icon name="play" size={16} /> Continuar partido</> : pendingDecision ? <><Icon name="alert" size={18} /> Decisión pendiente</> : <><Icon name="play" size={16} /> Jugar partido</>}
                 </button>
                 {!career.events.length && !career.pendingMatch && (
-                  <button className="link hero-quick" onClick={onQuickSim}><Icon name="bolt" size={14} /> Simular hasta la próxima decisión</button>
+                  <button className="link" onClick={onQuickSim}><Icon name="bolt" size={14} /> Simular hasta la próxima decisión</button>
                 )}
               </div>
-              <div className="hero-team">
-                <Crest club={home ? opp : me} size={84} />
-                <b>{(home ? opp : me).name}</b>
-                <span>{positionLabel(career, (home ? opp : me).id)} · <FormChips form={(home ? oppRow! : myRow).form} /></span>
-              </div>
-            </div>
-            <div className="hero-cmp">
-              <Compare label="Ataque" a={home ? myIdx.atk : oppIdx.atk} b={home ? oppIdx.atk : myIdx.atk} />
-              <Compare label="Medio" a={home ? myIdx.mid : oppIdx.mid} b={home ? oppIdx.mid : myIdx.mid} />
-              <Compare label="Defensa" a={home ? myIdx.def : oppIdx.def} b={home ? oppIdx.def : myIdx.def} />
-            </div>
-          </>
-        ) : (
-          <div className="hero-empty">Temporada completada</div>
-        )}
-      </section>
+              <p className="poster-stub" aria-hidden="true"><span>Entrada · Tribuna</span><span>Fila {fx.md} · Asiento {String(career.seed % 97).padStart(2, '0')}</span></p>
+            </>
+          ) : (
+            <p className="poster-empty">Temporada completada</p>
+          )}
+        </aside>
+      </div>
 
-      <section className="panel status-card">
-        <SectionHead label="Estado del club" />
-        <div className="status-pos">
-          <div className="big-pos">{hasPlayed(career) ? <>{pos}<sup>º</sup></> : '—'}</div>
-          <div>
-            <div className="status-obj">{objectiveLabel(target)}</div>
-            {!hasPlayed(career)
-              ? <Tag>Temporada por empezar</Tag>
-              : <Tag tone={onTrack ? 'pos' : pos <= target + 2 ? 'neu' : 'neg'}>{onTrack ? 'En línea con el objetivo' : pos <= target + 2 ? 'Cerca del objetivo' : 'Lejos del objetivo'}</Tag>}
-            <div className="muted small">{myRow.pts} pts · {myRow.w}V {myRow.d}E {myRow.l}D · J{career.md - 1}/{totalMatchdays(career)}</div>
+      <div className="pt-cols">
+        <section className="pt-col" aria-labelledby="pt-tbl">
+          <h4 id="pt-tbl" className="pt-col-head">Clasificación <button className="link" onClick={() => go('liga')}>Completa</button></h4>
+          <table className="pt-table">
+            <thead><tr><th>#</th><th>Club</th><th className="num">PJ</th><th className="num">DG</th><th className="num">Pts</th></tr></thead>
+            <tbody>
+              {shown.map((r) => {
+                const cl = clubOf(career, r.clubId);
+                return (
+                  <tr key={r.clubId} className={r.clubId === me.id ? 'me' : ''}>
+                    <td className={`pos-cell zone-${r.pos === 1 ? 'champ' : r.pos <= 4 ? 'eu' : r.pos > tbl.length - 2 ? 'rel' : 'mid'}`}>{r.p ? r.pos : '–'}</td>
+                    <td className="club-cell"><Crest club={cl} size={18} /> <span>{cl.name}</span></td>
+                    <td className="num">{r.p}</td>
+                    <td className="num">{r.gd > 0 ? `+${r.gd}` : r.gd}</td>
+                    <td className="num"><b>{r.pts}</b></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
+
+        <section className="pt-col" aria-labelledby="pt-term">
+          <h4 id="pt-term" className="pt-col-head">El termómetro</h4>
+          <div className="pt-standing">
+            <span className="pt-pos">{hasPlayed(career) ? <>{pos}<sup>º</sup></> : '—'}</span>
+            <span>
+              <b>{objectiveLabel(target)}</b>
+              <span className={`pt-verdict ${!hasPlayed(career) ? '' : onTrack ? 'pos' : pos <= target + 2 ? '' : 'neg'}`}>
+                {!hasPlayed(career) ? 'Temporada por empezar' : onTrack ? 'En línea con el objetivo' : pos <= target + 2 ? 'Cerca del objetivo' : 'Lejos del objetivo'}
+              </span>
+              <span className="small muted">{myRow.pts} pts · {myRow.w}V {myRow.d}E {myRow.l}D</span>
+            </span>
           </div>
-        </div>
-        <div className="status-meters">
-          <div><span>Confianza de la junta</span><b>{Math.round(career.board.confidence)}</b><Meter value={career.board.confidence} tone="auto" /></div>
-          <div><span>Afición</span><b>{Math.round(career.fans)}</b><Meter value={career.fans} tone="auto" /></div>
-          <div><span>Moral del vestuario</span><b>{morale}</b><Meter value={morale} tone="auto" /></div>
-          <div><span>Nivel del once</span><b>{myIdx.overall.toFixed(1)}</b><Meter value={myIdx.overall - 50} max={35} tone="green" /></div>
-        </div>
-        {CLUB_TRAIT[me.id] && <p className="club-trait small">{CLUB_TRAIT[me.id]}</p>}
-        {injured > 0 && <div className="muted small status-note"><Icon name="cross" size={12} /> {injured} {injured === 1 ? 'baja' : 'bajas'} en la plantilla</div>}
-      </section>
+          <dl className="pt-meters">
+            <div><dt>Confianza de la junta</dt><dd>{Math.round(career.board.confidence)}</dd><Meter value={career.board.confidence} tone="auto" /></div>
+            <div><dt>Afición</dt><dd>{Math.round(career.fans)}</dd><Meter value={career.fans} tone="auto" /></div>
+            <div><dt>Moral del vestuario</dt><dd>{morale}</dd><Meter value={morale} tone="auto" /></div>
+            <div><dt>Nivel del once</dt><dd>{myIdx.overall.toFixed(1)}</dd><Meter value={myIdx.overall - 50} max={35} tone="green" /></div>
+          </dl>
+          {CLUB_TRAIT[me.id] && <p className="pt-trait">{CLUB_TRAIT[me.id]}</p>}
+          {injured > 0 && <p className="small neg"><Icon name="cross" size={12} /> {injured} {injured === 1 ? 'baja' : 'bajas'} en la plantilla</p>}
+        </section>
 
-      <section className="panel mini-table">
-        <SectionHead label="Clasificación" right={<button className="link" onClick={() => go('liga')}>Ver completa</button>} />
-        <table className="tbl tbl-compact">
-          <tbody>
-            {shown.map((r) => {
-              const cl = clubOf(career, r.clubId);
+        <section className="pt-col" aria-labelledby="pt-more">
+          <h4 id="pt-more" className="pt-col-head">Resultados</h4>
+          <ul className="res-list">
+            {recent.length === 0 && <li className="muted small">Aún no se ha disputado ninguna jornada.</li>}
+            {recent.map((r) => {
+              const h = r.home === me.id;
+              const gf = h ? r.hg : r.ag, ga = h ? r.ag : r.hg;
+              const o = clubOf(career, h ? r.away : r.home);
+              const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
               return (
-                <tr key={r.clubId} className={r.clubId === me.id ? 'me' : ''}>
-                  <td className={`pos-cell zone-${r.pos === 1 ? 'champ' : r.pos <= 4 ? 'eu' : r.pos > tbl.length - 2 ? 'rel' : 'mid'}`}>{r.p ? r.pos : '–'}</td>
-                  <td className="club-cell"><Crest club={cl} size={20} /> <span>{cl.name}</span></td>
-                  <td className="num muted">{r.p}</td>
-                  <td className="num muted">{r.gd > 0 ? `+${r.gd}` : r.gd}</td>
-                  <td className="num"><b>{r.pts}</b></td>
-                </tr>
+                <li key={r.fixtureId}>
+                  <span className={`fc fc-${res}`}>{{ W: 'V', D: 'E', L: 'D' }[res]}</span>
+                  <span className="res-opp"><Crest club={o} size={16} /> {h ? '' : '@ '}{o.name}</span>
+                  <b className="res-score">{gf}-{ga}</b>
+                </li>
               );
             })}
-          </tbody>
-        </table>
-      </section>
+          </ul>
+          <h4 className="pt-col-head pt-gap">Calendario</h4>
+          <ul className="res-list">
+            {upcoming.length === 0 && <li className="muted small">Sin más partidos esta temporada.</li>}
+            {upcoming.map((f) => {
+              const h = f.home === me.id;
+              const o = clubOf(career, h ? f.away : f.home);
+              return (
+                <li key={f.id}>
+                  <span className="md-chip">J{f.md}</span>
+                  <span className="res-opp"><Crest club={o} size={16} /> {h ? '' : '@ '}{o.name}</span>
+                  <span className="muted small">{h ? 'Casa' : 'Fuera'}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
 
-      <section className="panel fixtures-card">
-        <SectionHead label="Resultados" />
-        <ul className="res-list">
-          {recent.length === 0 && <li className="muted small">Aún no se ha disputado ninguna jornada.</li>}
-          {recent.map((r) => {
-            const h = r.home === me.id;
-            const gf = h ? r.hg : r.ag, ga = h ? r.ag : r.hg;
-            const o = clubOf(career, h ? r.away : r.home);
-            const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
+        <section className="pt-col" aria-labelledby="pt-cash">
+          <h4 id="pt-cash" className="pt-col-head">Caja y objetivos <button className="link" onClick={() => go('fichajes')}>Mercado</button></h4>
+          <p className="pt-cash"><b className={career.balance < 0 ? 'neg' : ''}>{fmtMoney(career.balance)}</b><span className="small muted">Masa salarial {fmtMoney(wageBill(career))}/año · Última jornada <span className={lastNet >= 0 ? 'pos' : 'neg'}>{fmtMoney(lastNet, true)}</span></span></p>
+          <Sparkline values={series} />
+          {career.mods.loanLeft > 0 && <p className="small neg">Préstamo: {fmtMoney(-career.mods.loanPerMd)} × {career.mods.loanLeft} jornadas</p>}
+          {career.mods.sponsorClause > 0 && <p className="small neg">Cláusula de patrocinio: {fmtMoney(-career.mods.sponsorClause)}</p>}
+          <div className="goal goal-board">
+            <div className="goal-top"><span>Junta directiva</span><b>{objectiveLabel(target)}</b></div>
+            <Meter value={Math.max(0, tbl.length - pos + 1)} max={Math.max(1, tbl.length - target + 1)} tone={onTrack ? 'green' : 'amber'} />
+            <span className="muted small">Ahora: {positionLabel(career)} · Necesitas: {target === 1 ? '1º' : `top ${target}`}{career.mods.bonusMult > 1 ? ' · prima +50%' : ''}</span>
+          </div>
+          {career.challenges.map((ch) => {
+            const d = CHALLENGES.find((x) => x.id === ch.id)!;
+            const prog = Math.min(ch.target, d.progress(career));
             return (
-              <li key={r.fixtureId}>
-                <span className={`fc fc-${res}`}>{{ W: 'V', D: 'E', L: 'D' }[res]}</span>
-                <span className="res-opp"><Crest club={o} size={18} /> {h ? '' : '@ '}{o.name}</span>
-                <b className="res-score">{gf}-{ga}</b>
-              </li>
+              <div key={ch.id} className={`goal ${ch.done ? 'done' : ''}`}>
+                <div className="goal-top"><span>{d.label(ch.target)}</span><b>{ch.done ? <Icon name="check" size={15} /> : `${prog}/${ch.target}`}</b></div>
+                <Meter value={prog} max={ch.target} tone={ch.done ? 'gold' : 'green'} />
+                <span className="muted small">Recompensa: {d.reward(career)}</span>
+              </div>
             );
           })}
-        </ul>
-        <SectionHead label="Calendario" />
-        <ul className="res-list">
-          {upcoming.length === 0 && <li className="muted small">Sin más partidos esta temporada.</li>}
-          {upcoming.map((f) => {
-            const h = f.home === me.id;
-            const o = clubOf(career, h ? f.away : f.home);
-            return (
-              <li key={f.id}>
-                <span className="md-chip">J{f.md}</span>
-                <span className="res-opp"><Crest club={o} size={18} /> {h ? '' : '@ '}{o.name}</span>
-                <span className="muted small">{h ? 'Casa' : 'Fuera'}</span>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+          <button className="link" onClick={() => go('logros')}>Logros y legado</button>
+        </section>
+      </div>
+    </div>
+  );
+}
 
-      <section className="panel finance-card">
-        <SectionHead label="Finanzas" right={<button className="link" onClick={() => go('fichajes')}>Mercado</button>} />
-        <div className="fin-big"><span>Caja</span><b className={career.balance < 0 ? 'neg' : ''}>{fmtMoney(career.balance)}</b></div>
-        <Sparkline values={series} />
-        <dl className="fin-rows">
-          <div><dt>Masa salarial</dt><dd>{fmtMoney(wageBill(career))}/año</dd></div>
-          <div><dt>Última jornada</dt><dd className={lastNet >= 0 ? 'pos' : 'neg'}>{fmtMoney(lastNet, true)}</dd></div>
-          {career.mods.loanLeft > 0 && <div><dt>Préstamo</dt><dd className="neg">{fmtMoney(-career.mods.loanPerMd)} × {career.mods.loanLeft}</dd></div>}
-          {career.mods.sponsorClause > 0 && <div><dt>Cláusula patrocinio</dt><dd className="neg">{fmtMoney(-career.mods.sponsorClause)}</dd></div>}
-        </dl>
-      </section>
-
-      <section className="panel news-card">
-        <SectionHead label="Última hora" right={<button className="link" onClick={() => go('noticias')}>Todas las noticias</button>} />
-        {lead && (
-          <article className="lead-story" onClick={() => go('noticias')}>
-            <div className="story-meta"><Tag>{NEWS_LABEL[lead.kind]}</Tag><span className="muted small">J{lead.md}</span><AiBadge ai={lead.ai} /></div>
-            <h2 className="serif">{lead.title}</h2>
-            <p>{lead.body.split('\n\n')[0]}</p>
-          </article>
-        )}
-        <div className="side-stories">
-          {others.map((n) => (
-            <article key={n.id} onClick={() => go('noticias')}>
-              <div className="story-meta"><Tag>{NEWS_LABEL[n.kind]}</Tag><AiBadge ai={n.ai} /></div>
-              <h4 className="serif">{n.title}</h4>
-            </article>
-          ))}
+/** Informe del rival en el cartel: estilo, encaje con tu plan y su hombre peligroso. */
+function Scout({ career, opp }: { career: Career; opp: Club }) {
+  const me = userClub(career);
+  const hint = matchupHint(me.approach, opp.style);
+  const danger = dangerMan(opp);
+  return (
+    <div className="poster-scout">
+      <h4>Informe del rival</h4>
+      <p>Suele jugar <b>{APPROACHES[opp.style].label.toLowerCase()}</b> · {opp.formation}</p>
+      <p className={`scout-hint ${hint.tone}`}>Tu plan ({APPROACHES[me.approach].label.toLowerCase()}): {hint.text}.</p>
+      {danger && (
+        <div className="danger">
+          <PlayerFace p={danger} club={opp} size={40} />
+          <span>Peligro: <b>{danger.name}</b><br /><span className="small">{danger.pos} · {danger.ovr} de media</span></span>
         </div>
-      </section>
-
-      <section className="panel goals-card">
-        <SectionHead label="Objetivos" right={<button className="link" onClick={() => go('logros')}>Logros</button>} />
-        <div className="goal goal-board">
-          <div className="goal-top"><span>Junta directiva</span><b>{objectiveLabel(target)}</b></div>
-          <Meter value={Math.max(0, tbl.length - pos + 1)} max={Math.max(1, tbl.length - target + 1)} tone={onTrack ? 'green' : 'amber'} />
-          <span className="muted small">Ahora: {positionLabel(career)} · Necesitas: {target === 1 ? '1º' : `top ${target}`}{career.mods.bonusMult > 1 ? ' · prima +50%' : ''}</span>
-        </div>
-        {career.challenges.map((ch) => {
-          const d = CHALLENGES.find((x) => x.id === ch.id)!;
-          const prog = Math.min(ch.target, d.progress(career));
-          return (
-            <div key={ch.id} className={`goal ${ch.done ? 'done' : ''}`}>
-              <div className="goal-top"><span>{d.label(ch.target)}</span><b>{ch.done ? <Icon name="check" size={15} /> : `${prog}/${ch.target}`}</b></div>
-              <Meter value={prog} max={ch.target} tone={ch.done ? 'gold' : 'green'} />
-              <span className="muted small">Recompensa: {d.reward(career)}</span>
-            </div>
-          );
-        })}
-      </section>
+      )}
     </div>
   );
 }
@@ -253,7 +301,7 @@ function Sparkline({ values }: { values: number[] }) {
   const pts = values.map((v, i) => `${(i / (values.length - 1)) * 100},${36 - ((v - min) / span) * 32 - 2}`).join(' ');
   const up = values[values.length - 1] >= values[0];
   return (
-    <svg className={`spark ${up ? 'up' : 'down'}`} viewBox="0 0 100 36" preserveAspectRatio="none" aria-label="Evolución de la caja">
+    <svg className={`spark ${up ? 'up' : 'down'}`} viewBox="0 0 100 36" preserveAspectRatio="none" role="img" aria-label="Evolución de la caja">
       <polyline points={`0,36 ${pts} 100,36`} className="spark-area" />
       <polyline points={pts} className="spark-line" vectorEffect="non-scaling-stroke" />
     </svg>

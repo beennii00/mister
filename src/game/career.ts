@@ -1,5 +1,5 @@
 // Orquestación de la carrera: creación, jornadas y consecuencias.
-import type { Career, Club, Difficulty, HalftimeChange, LiveMatch, MatchResult } from './types';
+import type { Career, Club, Difficulty, HalftimeChange, LiveMatch, MatchResult, Player } from './types';
 import { DIFFICULTY, INITIAL_LEAGUE, RESERVE, makeClub, profile, roundMoney } from './data';
 import { club, makeFixtures, nextFixture, objectiveLabel, positionOf, table, totalMatchdays, userClub } from './league';
 import { APPROACHES, autoLineup, clubStrength } from './team';
@@ -109,8 +109,7 @@ function applyMatch(c: Career, r: MatchResult, H: Club, A: Club) {
       if (r.mvp === p.id) p.season.motm++;
       p.form = Math.round((p.form * 0.6 + rating.rating * 0.4) * 100) / 100;
       p.morale = clamp(p.morale + 1 + (rating.rating >= 8 ? 3 : 0), 5, 100);
-      const fatigue = (19 + apFatigue + (p.age > 30 ? 3 : 0) - (p.personality === 'profesional' ? 3 : 0)) * (0.4 + 0.6 * part);
-      p.fitness = clamp(Math.round(p.fitness - fatigue), 30, 100);
+      p.fitness = clamp(Math.round(p.fitness - matchFatigue(p, apFatigue, part)), 30, 100);
     }
   }
   for (const e of r.events) {
@@ -124,6 +123,11 @@ function applyMatch(c: Career, r: MatchResult, H: Club, A: Club) {
       if (p.season.yellow % 5 === 0 && !p.out) p.out = { kind: 'sancion', matches: 1 };
     }
   }
+}
+
+/** Desgaste físico de un partido según el planteamiento y la parte jugada (0-1). La pantalla del descanso usa la misma cuenta. */
+export function matchFatigue(p: Pick<Player, 'age' | 'personality'>, approachFatigue: number, part: number) {
+  return (19 + approachFatigue + (p.age > 30 ? 3 : 0) - (p.personality === 'profesional' ? 3 : 0)) * (0.4 + 0.6 * part);
 }
 
 export interface MatchdayOutcome { career: Career; result: MatchResult }

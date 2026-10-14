@@ -75,9 +75,18 @@ src/game/      pure TypeScript engine, no UI
   migrations.ts  save schema, migrations and structural validation
   save.ts        localStorage persistence, quarantine, backup, revision check, meta
 src/ui/        React screens (+ ErrorBoundary, recovery screen)
+  art.tsx        deterministic pixel art: portraits, crests, kits, stadium, top-down pitch, trading card
+src/styles.css design tokens: paper/ink palette by default, night palette scoped to .matchday
 server/        Express: /api/status, /api/narrative (Claude) with limits, serves the client
 tests/         vitest
 scripts/       balance.ts (balance report), fastforward.ts (prints an advanced save as JSON)
 ```
 
 Achievements and legacy points persist across careers.
+
+## Visual identity («Cromo y Portada»)
+
+- Management screens are printed on paper (`#EFE8D8`) with ink rules; only the match screen switches to the night stadium palette.
+- Fonts (Google Fonts, self-hosted through `@fontsource`, Latin subset): Big Shoulders Display for headlines, scores and shirt numbers, Newsreader for reports and quotes, Archivo for the UI, JetBrains Mono for figures and the clock. Nothing is fetched from third parties at runtime.
+- Every portrait, crest and kit comes from a seed (player ID, club ID, or club + role for NPCs), so a reload never changes a face. The broadcast pitch is also derived from the match itself: ball and team blocks are a pure function of the events.
+- Animations respect `prefers-reduced-motion`.
