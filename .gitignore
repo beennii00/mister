@@ -13,7 +13,8 @@ coverage/
 .diag/
 *.log
 *.tmp
-.impeccable/
+.impeccable/*
+!.impeccable/config.json
 .claude/settings.local.json
 .DS_Store
 Thumbs.db

@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/styles.css"
+        ],
+        "createdAt": "2026-10-14T22:28:50.040Z",
+        "reason": "Agent: el único side-tab restante es la franja de color de club del marcador de TV (.sb-team/.sb-away), muestra del color del equipo como en una retransmisión real; los demás se sustituyeron por filetes de tinta"
+      }
+    ]
+  }
+}
