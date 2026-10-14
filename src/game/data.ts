@@ -1,0 +1,266 @@
+import type { Approach, Club, ClubIdentity, Formation, Personality, Player, Position } from './types';
+import { clamp, type Rng } from './rng';
+
+export const LEAGUE_NAME = 'Liga Meridional';
+
+export interface Playable {
+  tier: 'grande' | 'medio' | 'modesto';
+  tagline: string;
+  story: string;
+  financesLabel: string;
+  budget: number;
+  sponsor: number;   // € por temporada
+  tv: number;        // € por temporada
+  gate: number;      // € por partido en casa
+  bonus: number;     // prima por cumplir objetivo
+  objective: number; // posición objetivo
+}
+
+export interface ClubProfile extends ClubIdentity {
+  base: number;
+  formation: Formation;
+  playable?: Playable;
+}
+
+export const CLUBS: ClubProfile[] = [
+  {
+    id: 'montalban', name: 'Real Montalbán CF', short: 'RMC', city: 'Montalbán', stadium: 'Estadio del Alcázar', founded: 1902,
+    colors: ['#7d1424', '#e3c169'], pattern: 'halves', base: 74, formation: '4-3-3',
+    playable: {
+      tier: 'grande', tagline: 'El gigante dormido',
+      story: 'Catorce ligas en las vitrinas y una década sin levantar ninguna. El Alcázar exige títulos y la junta ha abierto el talonario. Aquí no basta con competir: hay que ganar.',
+      financesLabel: 'Holgadas, masa salarial alta',
+      budget: 38_000_000, sponsor: 7_500_000, tv: 10_000_000, gate: 720_000, bonus: 6_000_000, objective: 1,
+    },
+  },
+  {
+    id: 'puertoclaro', name: 'Unión Marítima Puertoclaro', short: 'UMP', city: 'Puertoclaro', stadium: 'La Dársena', founded: 1921,
+    colors: ['#123c69', '#eef0e6'], pattern: 'stripes', base: 69, formation: '4-2-3-1',
+    playable: {
+      tier: 'medio', tagline: 'La cantera del puerto',
+      story: 'Club obrero de una ciudad portuaria, famoso por su academia. Vende talento cada verano para sobrevivir, pero la grada de La Dársena sueña con volver a Europa.',
+      financesLabel: 'Equilibradas, depende de vender',
+      budget: 15_000_000, sponsor: 3_200_000, tv: 5_400_000, gate: 330_000, bonus: 3_000_000, objective: 4,
+    },
+  },
+  {
+    id: 'sierranegra', name: 'CD Sierra Negra', short: 'CSN', city: 'Valdenieve', stadium: 'Campo de La Cumbre', founded: 1948,
+    colors: ['#121413', '#2fbf71'], pattern: 'chevron', base: 65, formation: '4-4-2',
+    playable: {
+      tier: 'modesto', tagline: 'El recién ascendido',
+      story: 'Un pueblo de montaña con nieve en las gradas. Recién ascendido tras cuarenta años en el barro regional, con deudas y un vestuario de supervivientes. Cada punto vale oro.',
+      financesLabel: 'Ajustadas, cada euro cuenta',
+      budget: 6_500_000, sponsor: 1_100_000, tv: 3_200_000, gate: 110_000, bonus: 1_500_000, objective: 8,
+    },
+  },
+  { id: 'albaran', name: 'Racing Albarán', short: 'RAC', city: 'Albarán', stadium: 'El Malecón', founded: 1907, colors: ['#1d6b41', '#f4f4f0'], pattern: 'hoops', base: 73, formation: '4-2-3-1' },
+  { id: 'valdeluz', name: 'Sporting Valdeluz', short: 'SPV', city: 'Valdeluz', stadium: 'Nuevo Pinar', founded: 1915, colors: ['#e9a600', '#18181a'], pattern: 'stripes', base: 71, formation: '4-3-3' },
+  { id: 'brenia', name: 'Atlético Brenia', short: 'ATB', city: 'Brenia', stadium: 'Los Arcos', founded: 1926, colors: ['#c4132f', '#f6f6f6'], pattern: 'stripes', base: 69, formation: '4-4-2' },
+  { id: 'olmedo', name: 'Deportivo Olmedo', short: 'DOL', city: 'Olmedo', stadium: 'San Ginés', founded: 1931, colors: ['#5a2a88', '#f2f2f2'], pattern: 'sash', base: 67, formation: '3-5-2' },
+  { id: 'oriana', name: 'Real Oriana', short: 'ROR', city: 'Oriana', stadium: 'La Ribera', founded: 1911, colors: ['#f1f1ee', '#1d4e89'], pattern: 'cross', base: 66, formation: '4-2-3-1' },
+  { id: 'fuenteroja', name: 'CD Fuenteroja', short: 'CFR', city: 'Fuenteroja', stadium: 'El Manantial', founded: 1952, colors: ['#a3201f', '#f1dfb8'], pattern: 'quarters', base: 63, formation: '5-3-2' },
+  { id: 'calatrava', name: 'Inter Calatrava', short: 'ICA', city: 'Calatrava', stadium: 'Campo del Castillo', founded: 1960, colors: ['#0c3c57', '#ffa62b'], pattern: 'sash', base: 61, formation: '4-4-2' },
+  // Clubes de Segunda que pueden ascender
+  { id: 'alcores', name: 'Club Alcores', short: 'ALC', city: 'Los Alcores', stadium: 'La Vega', founded: 1944, colors: ['#2a7ab0', '#ffffff'], pattern: 'halves', base: 63, formation: '4-4-2' },
+  { id: 'mirabel', name: 'SD Mirabel', short: 'SDM', city: 'Mirabel', stadium: 'El Olivar', founded: 1957, colors: ['#3d5a1e', '#e8d9a0'], pattern: 'hoops', base: 62, formation: '4-3-3' },
+  { id: 'tormes', name: 'UD Riberas del Tormes', short: 'URT', city: 'Riberas', stadium: 'El Puente', founded: 1939, colors: ['#e2e2e2', '#8a1538'], pattern: 'sash', base: 63, formation: '4-2-3-1' },
+];
+
+export const PLAYABLE = CLUBS.filter((c) => c.playable);
+
+/** Planteamiento habitual de cada club cuando lo dirige la IA (se muestra en la previa). */
+export const STYLE: Record<string, Approach> = {
+  albaran: 'ofensivo', valdeluz: 'equilibrado', brenia: 'contragolpe', olmedo: 'equilibrado', oriana: 'ofensivo',
+  fuenteroja: 'defensivo', calatrava: 'contragolpe', alcores: 'defensivo', mirabel: 'ofensivo', tormes: 'equilibrado',
+};
+/** Rasgos de estadio: ventaja de local distinta de la normal (1.1). */
+export const HOME_ADV: Record<string, number> = { sierranegra: 1.2, montalban: 1.13 };
+export const CLUB_TRAIT: Record<string, string> = {
+  sierranegra: 'La Cumbre: frío, altura y una grada encima del césped. En casa, el Sierra Negra crea más ocasiones que nadie.',
+  montalban: 'El Alcázar: 60.000 gargantas empujan al equipo y aprietan al rival.',
+  puertoclaro: 'La Dársena: la cantera del puerto produce mejores promesas cada verano.',
+};
+export const INITIAL_LEAGUE = ['montalban', 'puertoclaro', 'sierranegra', 'albaran', 'valdeluz', 'brenia', 'olmedo', 'oriana', 'fuenteroja', 'calatrava'];
+export const RESERVE = ['alcores', 'mirabel', 'tormes'];
+export const profile = (id: string) => CLUBS.find((c) => c.id === id)!;
+
+export const FOREIGN_CLUBS = [
+  'Kingsbridge United (ING)', 'Olympique Rivière (FRA)', 'Calcio Brezza (ITA)', 'FC Nordhavn (DIN)',
+  'Estrela do Sul (BRA)', 'Dinamo Varna (BUL)', 'Atlético Pampas (ARG)', 'Sporting Lagos (POR)',
+  'Hajduk Lovran (CRO)', 'Deportivo Andino (COL)', 'AS Montclair (FRA)', 'Vitória Atlântica (POR)',
+];
+export const GIANT_CLUBS = ['Kingsbridge United (ING)', 'Calcio Brezza (ITA)', 'Olympique Rivière (FRA)', 'Rheinwald 04 (ALE)'];
+
+export const DIFFICULTY = {
+  facil: { label: 'Fácil', budget: 1.35, ai: -2, sackAt: 8, desc: 'Más dinero, rivales más blandos y una junta paciente.' },
+  normal: { label: 'Normal', budget: 1, ai: 0, sackAt: 15, desc: 'La experiencia equilibrada. Cada decisión cuenta.' },
+  dificil: { label: 'Difícil', budget: 0.7, ai: 2, sackAt: 25, desc: 'Presupuesto recortado, rivales afilados y cero paciencia.' },
+} as const;
+
+// ——— Nombres ficticios por nacionalidad ———
+const NAMES: Record<string, [string[], string[]]> = {
+  ESP: [
+    ['Álvaro', 'Iker', 'Marcos', 'Rubén', 'Sergio', 'Pablo', 'Diego', 'Javi', 'Hugo', 'Adrián', 'Raúl', 'Unai', 'Dani', 'Mario', 'Óscar', 'Nacho', 'Gonzalo', 'Aitor', 'Borja', 'Iván', 'Carlos', 'Jorge', 'Mikel', 'Asier', 'Eloy', 'Samu'],
+    ['Salvatierra', 'Montero', 'Castaño', 'Rivas', 'Ortega', 'Lozano', 'Cuesta', 'Arrieta', 'Varela', 'Soler', 'Medina', 'Prieto', 'Echeverría', 'Garrido', 'Olmos', 'Bermúdez', 'Ferrer', 'Quintana', 'Aranda', 'Beltrán', 'Cordero', 'Galán', 'Iturbe', 'Luengo', 'Nieto', 'Pastor', 'Robledo', 'Toledo', 'Urquiza', 'Velasco', 'Zamora', 'Escudero'],
+  ],
+  ARG: [['Facundo', 'Thiago', 'Nahuel', 'Matías', 'Franco', 'Joaquín', 'Agustín', 'Valentín', 'Tomás', 'Bruno'], ['Quiroga', 'Ledesma', 'Ferreyra', 'Arévalo', 'Sosa', 'Villalba', 'Ponce', 'Benítez', 'Coronel', 'Aguirre']],
+  BRA: [['Caio', 'Rafael', 'Lucas', 'Matheus', 'Gabriel', 'Igor', 'Wesley', 'Renan', 'Danilo', 'Vitor'], ['Batista', 'Moraes', 'Teixeira', 'Cardoso', 'Nascimento', 'Rocha', 'Barbosa', 'Pimenta', 'Siqueira', 'Lacerda']],
+  FRA: [['Théo', 'Mathis', 'Bastien', 'Yanis', 'Enzo', 'Rayan', 'Florian', 'Maxence', 'Quentin'], ['Lefèvre', 'Moreau', 'Girard', 'Fontaine', 'Rousseau', 'Blanchard', 'Marchand', 'Duval', 'Perrin', 'Lemaire']],
+  POR: [['Tiago', 'Rúben', 'Diogo', 'Gonçalo', 'Nuno', 'Vasco', 'Rodrigo', 'Afonso'], ['Fonseca', 'Carvalho', 'Magalhães', 'Pires', 'Antunes', 'Correia', 'Tavares', 'Loureiro']],
+  URU: [['Federico', 'Rodrigo', 'Nicolás', 'Maximiliano', 'Sebastián', 'Gastón'], ['Olivera', 'Píriz', 'Barreiro', 'Techera', 'Laborda', 'Arismendi']],
+  COL: [['Jhon', 'Yerson', 'Duván', 'Wílmar', 'Andrés', 'Brayan', 'Jefferson'], ['Mosquera', 'Palacios', 'Rentería', 'Cuero', 'Caicedo', 'Murillo', 'Arboleda']],
+  NGA: [['Chidi', 'Emeka', 'Tobi', 'Ifeanyi', 'Samuel', 'Kelechi'], ['Okafor', 'Adeyemi', 'Nwosu', 'Eze', 'Obi', 'Balogun']],
+  SEN: [['Moussa', 'Ibrahima', 'Cheikh', 'Pape', 'Abdou', 'Mamadou'], ['Diallo', 'Ndiaye', 'Sarr', 'Faye', 'Diop', 'Cissé']],
+  NED: [['Daan', 'Jesse', 'Milan', 'Bram', 'Thijs', 'Luuk'], ['de Vries', 'Bakker', 'Visser', 'van Leeuwen', 'Mulder', 'de Graaf']],
+  ITA: [['Lorenzo', 'Matteo', 'Riccardo', 'Andrea', 'Davide', 'Simone'], ['Bianchi', 'Galli', 'Ferraro', 'Conti', 'Marino', 'Greco']],
+  MAR: [['Youssef', 'Hamza', 'Ilias', 'Bilal', 'Zakaria', 'Anas'], ['El Idrissi', 'Benali', 'Amrani', 'Tazi', 'Ouahbi', 'Bennani']],
+  CRO: [['Ivan', 'Marko', 'Ante', 'Josip', 'Duje', 'Mateo'], ['Babić', 'Kovač', 'Horvat', 'Perić', 'Vuković', 'Barić']],
+  MEX: [['Santiago', 'Emiliano', 'Alejandro', 'Uriel', 'Jesús'], ['Zárate', 'Galindo', 'Treviño', 'Esquivel', 'Arellano']],
+};
+
+export const FLAGS: Record<string, [string, string]> = {
+  ESP: ['#c60b1e', '#ffc400'], ARG: ['#74acdf', '#ffffff'], BRA: ['#009c3b', '#ffdf00'], FRA: ['#0055a4', '#ef4135'],
+  POR: ['#046a38', '#da291c'], URU: ['#0038a8', '#ffffff'], COL: ['#fcd116', '#003893'], NGA: ['#008751', '#ffffff'],
+  SEN: ['#00853f', '#fdef42'], NED: ['#ae1c28', '#21468b'], ITA: ['#009246', '#ce2b37'], MAR: ['#c1272d', '#006233'],
+  CRO: ['#ff0000', '#171796'], MEX: ['#006847', '#ce1126'],
+};
+
+const NAT_WEIGHTS: [string, number][] = [
+  ['ESP', 46], ['ARG', 6], ['BRA', 6], ['FRA', 5], ['POR', 5], ['URU', 4], ['COL', 4], ['NGA', 3],
+  ['SEN', 3], ['NED', 3], ['ITA', 3], ['MAR', 4], ['CRO', 3], ['MEX', 3],
+];
+
+export const PERSONALITIES: Record<Personality, { label: string; desc: string }> = {
+  lider: { label: 'Líder', desc: 'Líder natural. Ordena, exige y protege al grupo: el vestuario le escucha.' },
+  profesional: { label: 'Profesional', desc: 'Profesional ejemplar. Cuida cada detalle y se recupera antes que nadie.' },
+  ambicioso: { label: 'Ambicioso', desc: 'Quiere títulos y minutos. Tolera mal el banquillo y escucha ofertas.' },
+  temperamental: { label: 'Temperamental', desc: 'Juega al límite y a veces lo cruza: tarjetas y polémica garantizadas.' },
+  leal: { label: 'Leal', desc: 'Leal al escudo. Rara vez piensa en marcharse, pase lo que pase.' },
+  irregular: { label: 'Irregular', desc: 'Talento intermitente: capaz de lo mejor y de lo peor en la misma tarde.' },
+  tranquilo: { label: 'Tranquilo', desc: 'Ni la presión ni la suplencia le alteran. Rendimiento sin sobresaltos.' },
+  showman: { label: 'Showman', desc: 'Crece ante su público y en las grandes noches. Le encantan los focos.' },
+};
+
+export const POSITION_LABEL: Record<Position, string> = {
+  POR: 'Portero', DFC: 'Central', LAT: 'Lateral', MCD: 'Pivote', MC: 'Interior', MCO: 'Mediapunta', EXT: 'Extremo', DC: 'Delantero',
+};
+
+let idCounter = 0;
+export const uid = (rng: Rng, prefix: string) => `${prefix}${rng.int(0, 46655).toString(36)}${(idCounter++).toString(36)}${rng.int(0, 1295).toString(36)}`;
+
+// ——— Economía de jugadores ———
+export function playerValue(p: Pick<Player, 'ovr' | 'pot' | 'age' | 'contract'>): number {
+  let v = 600_000 * Math.exp(0.168 * (p.ovr - 60));
+  if (p.age <= 21) v *= 1 + Math.max(0, p.pot - p.ovr) * 0.07;
+  else if (p.age <= 27) v *= 1.1 + Math.max(0, p.pot - p.ovr) * 0.03;
+  else if (p.age <= 30) v *= 0.9;
+  else if (p.age <= 32) v *= 0.6;
+  else v *= 0.35;
+  if (p.contract <= 1) v *= 0.75;
+  return roundMoney(Math.max(50_000, v));
+}
+
+export function baseWage(ovr: number, age: number): number {
+  const w = 150_000 * Math.pow(2, (ovr - 60) / 5) * (age <= 20 ? 0.55 : 1);
+  return roundMoney(Math.max(40_000, w));
+}
+
+export function roundMoney(v: number): number {
+  if (v >= 10_000_000) return Math.round(v / 500_000) * 500_000;
+  if (v >= 1_000_000) return Math.round(v / 50_000) * 50_000;
+  return Math.round(v / 5_000) * 5_000;
+}
+
+// ——— Generación de jugadores ———
+// [posición, desviación sobre el nivel del club, edad min, edad max, margen de potencial]
+const TEMPLATE: [Position, number, number, number, number][] = [
+  ['POR', 1, 26, 31, 2], ['POR', -6, 29, 34, 0], ['POR', -14, 18, 20, 14],
+  ['DFC', 2, 25, 30, 2], ['DFC', 0, 27, 32, 0], ['DFC', -3, 22, 26, 4], ['DFC', -11, 18, 20, 13],
+  ['LAT', 1, 24, 29, 3], ['LAT', -1, 26, 31, 0], ['LAT', -6, 20, 23, 7],
+  ['MCD', 0, 31, 33, 0], ['MCD', -4, 23, 27, 3],
+  ['MC', 2, 24, 28, 3], ['MC', 0, 27, 31, 0], ['MC', -8, 17, 19, 15],
+  ['MCO', 4, 25, 29, 2],
+  ['EXT', 3, 22, 26, 5], ['EXT', 0, 27, 31, 0], ['EXT', -9, 17, 19, 16],
+  ['DC', 6, 26, 30, 1], ['DC', -2, 31, 34, 0], ['DC', -7, 19, 22, 10],
+];
+
+const GENERIC_PERS: Personality[] = ['profesional', 'profesional', 'tranquilo', 'tranquilo', 'ambicioso', 'temperamental', 'leal', 'irregular', 'showman'];
+
+export function randomName(rng: Rng, nat: string): string {
+  const [first, last] = NAMES[nat] ?? NAMES.ESP;
+  return `${rng.pick(first)} ${rng.pick(last)}`;
+}
+
+export function randomNat(rng: Rng, spanishBias = 1): string {
+  return rng.weighted(NAT_WEIGHTS, ([n, w]) => (n === 'ESP' ? w * spanishBias : w))[0];
+}
+
+export const emptySeason = () => ({ apps: 0, goals: 0, assists: 0, ratingSum: 0, cleanSheets: 0, yellow: 0, red: 0, motm: 0 });
+
+export function makePlayer(rng: Rng, o: { pos: Position; ovr: number; age: number; pot: number; personality?: Personality; academy?: boolean; nat?: string }): Player {
+  const nat = o.nat ?? randomNat(rng);
+  const ovr = clamp(Math.round(o.ovr), 40, 92);
+  const pot = clamp(Math.max(ovr, Math.round(o.pot)), ovr, 94);
+  return {
+    id: uid(rng, 'p'),
+    name: randomName(rng, nat),
+    age: o.age,
+    nat,
+    pos: o.pos,
+    ovr,
+    pot,
+    wage: roundMoney(baseWage(ovr, o.age) * rng.float(0.85, 1.15)),
+    contract: o.age <= 21 ? rng.int(2, 4) : rng.int(1, 4),
+    morale: rng.int(58, 78),
+    form: 6.5,
+    fitness: 100,
+    personality: o.personality ?? rng.pick(GENERIC_PERS),
+    number: 0,
+    academy: o.academy ?? false,
+    season: emptySeason(),
+    startOvr: ovr,
+  };
+}
+
+export function generateSquad(rng: Rng, base: number, academyBias = 0.25): Player[] {
+  const squad = TEMPLATE.map(([pos, off, aMin, aMax, potM], i) => {
+    const age = rng.int(aMin, aMax);
+    const ovr = base + off + rng.int(-2, 2);
+    const young = age <= 23;
+    const pot = young ? ovr + potM + rng.int(-3, 4) : age >= 29 ? ovr : ovr + rng.int(0, 2);
+    let personality: Personality | undefined;
+    if (i === 10) personality = 'lider';
+    else if (i === 15 || i === 19) personality = rng.pick(['ambicioso', 'showman', 'profesional'] as Personality[]);
+    else if (age <= 19) personality = rng.pick(['ambicioso', 'tranquilo', 'profesional', 'irregular'] as Personality[]);
+    return makePlayer(rng, { pos, ovr, age, pot, personality, academy: age <= 21 && rng.chance(0.5 + academyBias), nat: age <= 20 && rng.chance(0.6) ? 'ESP' : undefined });
+  });
+  assignNumbers(squad);
+  return squad;
+}
+
+const PREFERRED_NUMBERS: Record<Position, number[]> = {
+  POR: [1, 13, 25], DFC: [4, 5, 3, 15, 24], LAT: [2, 3, 12, 22], MCD: [6, 16], MC: [8, 14, 18],
+  MCO: [10, 20], EXT: [7, 11, 17, 19], DC: [9, 21, 23],
+};
+
+export function assignNumbers(squad: Player[]) {
+  const used = new Set(squad.filter((p) => p.number).map((p) => p.number));
+  for (const p of [...squad].sort((a, b) => b.ovr - a.ovr)) {
+    if (p.number) continue;
+    const n = PREFERRED_NUMBERS[p.pos].find((x) => !used.has(x)) ?? Array.from({ length: 98 }, (_, i) => i + 26).find((x) => !used.has(x))!;
+    p.number = n;
+    used.add(n);
+  }
+}
+
+export function makeClub(rng: Rng, id: string, aiOffset: number): Club {
+  const prof = profile(id);
+  const base = prof.base + (prof.playable ? 0 : aiOffset);
+  const squad = generateSquad(rng, base, id === 'puertoclaro' ? 0.4 : 0.15);
+  const captain = squad[10];
+  return {
+    id: prof.id, name: prof.name, short: prof.short, city: prof.city, stadium: prof.stadium,
+    founded: prof.founded, colors: prof.colors, pattern: prof.pattern,
+    base, squad, formation: prof.formation, approach: 'equilibrado', style: STYLE[id] ?? 'equilibrado', homeAdv: HOME_ADV[id] ?? 1.1, captainId: captain.id,
+  };
+}

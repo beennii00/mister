@@ -1,0 +1,83 @@
+# MÍSTER — football management roguelike
+
+Browser football-management game (UI in Spanish) with a real match engine, consequential decisions, multi-season careers, achievements with a meta-progression layer, and AI-written press coverage grounded in engine facts.
+
+## Run
+
+```bash
+npm install
+npm run dev        # http://localhost:5173 (Express + Vite, one process)
+npm test           # engine, saves, transactions, events, halftime, AI layer and server limits
+npm run typecheck
+npm run build && npm start   # production build served by the same server
+```
+
+Requires Node 20.12+ (uses `process.loadEnvFile`).
+
+Balance report over many seeds (takes several minutes):
+
+```bash
+npx tsx scripts/balance.ts 24 3   # seeds, seasons
+```
+
+## AI narrative (optional)
+
+Copy `.env.example` to `.env` and set:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+AI_MODEL=claude-opus-5-5      # default; claude-haiku-5-5 is far cheaper
+```
+
+Restart `npm run dev`. The sidebar shows **Narrativa IA activa** when it's on.
+
+- Calls happen **server-side only** (`server/ai.ts`); the key never reaches the browser.
+- The engine sends structured facts (score, scorers, streak, table position, finances, mood). Claude only writes text. It never changes game state.
+- Output is JSON-schema constrained, then validated: wrong shape, oversized text, or any scoreline that differs from the real one gets rejected.
+- Every text is first written by the local narrator (`src/game/narrative.ts`), and the AI version replaces it when a valid response arrives. With no key, an invalid key, a refusal, a timeout or a usage limit, the game keeps the local text.
+- Not yet verified against the real API with a key: only against a mocked Anthropic endpoint (`tests/ai.test.ts`, `tests/server.test.ts`).
+
+### Usage limits and cost controls
+
+`/api/narrative` (`server/app.ts`, `server/limits.ts`) rejects cross-site requests (403) and oversized or malformed facts (400). It also enforces three in-memory sliding-window limits. When one is exceeded it answers `429` with `Retry-After`; the client then stops asking for a while and keeps the local texts.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `AI_LIMIT_IP_HOUR` | 60 | HTTP requests per IP per hour (cache hits count too) |
+| `AI_LIMIT_CAREER_DAY` | 80 | Real model calls per career per day |
+| `AI_LIMIT_DAY` | 400 | Real model calls per day across the whole server (cost ceiling) |
+| `TRUST_PROXY` | 0 | Set to `1` only behind a reverse proxy, so the IP limit sees the client IP instead of the proxy's |
+
+Cache hits and requests already in flight don't spend model budget. Token usage per call is logged to the server console. The limits live in process memory, so they reset on restart and aren't shared between instances (a multi-instance deployment needs a shared store).
+
+## Saves
+
+- The career is saved to `localStorage` after every action, in a versioned envelope (`src/game/save.ts`) with explicit migrations (`src/game/migrations.ts`). Old v1 saves are migrated and the original key is left untouched.
+- An unreadable or newer-version save is never deleted: a copy goes to quarantine and a recovery screen offers download, backup restore or import.
+- A revision counter stops a stale tab from overwriting newer progress. The stale tab stops saving and offers to load the latest version.
+- A match paused at halftime is part of the save: reloading the page returns to the halftime decision, never to a new kickoff.
+- Starting a new career asks for confirmation and keeps a backup that the start screen can restore. Saves can be exported and imported as JSON.
+
+## Architecture
+
+```
+src/game/      pure TypeScript engine, no UI
+  types.ts       domain model (Player, Club, Fixture, MatchResult, LiveMatch, Career, GameEvent…)
+  sim.ts         minute-by-minute match engine, resumable at halftime (approach matchups, late fade, subs, team talks)
+  team.ts        formations, approaches and matchups, positional penalties, team strength, auto-lineup
+  league.ts      fixtures (double round robin), table (always derived from results)
+  career.ts      career creation, kickoff/resume of the user's match, quick sim, matchday consequences
+  season.ts      end of season, development, contracts, AI transfer windows, objectives, youth intake
+  transfers.ts   market generation, buy/haggle/sell, incoming offers, renewals
+  events.ts      12 decision events; choices are re-validated live and change real state
+  progression.ts season challenges, achievements, legacy perks
+  narrative.ts   local contextual narrator (fallback)
+  migrations.ts  save schema, migrations and structural validation
+  save.ts        localStorage persistence, quarantine, backup, revision check, meta
+src/ui/        React screens (+ ErrorBoundary, recovery screen)
+server/        Express: /api/status, /api/narrative (Claude) with limits, serves the client
+tests/         vitest
+scripts/       balance.ts (balance report), fastforward.ts (prints an advanced save as JSON)
+```
+
+Achievements and legacy points persist across careers.

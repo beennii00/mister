@@ -1,0 +1,191 @@
+import { describe, expect, test } from 'vitest';
+import { createCareer, playMatchday } from '../src/game/career';
+import { EVENT_IDS, eventEligible, forceEvent, resolveEvent } from '../src/game/events';
+import { expiringPlayers, startNextSeason } from '../src/game/season';
+import { MAX_SQUAD, acceptOffer, buyPlayer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
+import { makePlayer, roundMoney } from '../src/game/data';
+import { totalMatchdays, userClub } from '../src/game/league';
+import { makeRng } from '../src/game/rng';
+import type { Career } from '../src/game/types';
+
+const fresh = (clubId = 'puertoclaro', seed = 7) => createCareer({ manager: 'Test', clubId, difficulty: 'normal', seed });
+
+function play(c: Career, n: number): Career {
+  for (let i = 0; i < n && c.phase === 'season'; i++) {
+    c = { ...c, events: [], board: { ...c.board, confidence: 60 } };
+    c = playMatchday(c).career;
+  }
+  return c;
+}
+
+describe('transacciones', () => {
+  test('aceptar una oferta cobra, retira al jugador y cuenta el beneficio', () => {
+    const c = fresh();
+    const p = userClub(c).squad.find((x) => x.pos === 'DC')!;
+    p.boughtFor = 100_000;
+    const offer = maybeIncomingOffer(c, makeRng(1), true, p.id, 1.2)!;
+    const r = acceptOffer(c, offer.id);
+    expect(r.ok).toBe(true);
+    expect(r.career.balance).toBe(c.balance + offer.amount);
+    expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(false);
+    expect(r.career.offers).toHaveLength(0);
+    expect(r.career.stats.profitSales).toBe(1);
+    expect(r.career.lineup.filter(Boolean)).toHaveLength(11);
+  });
+
+  test('rechazar una oferta enfada a un ambicioso', () => {
+    const c = fresh();
+    const p = userClub(c).squad[0];
+    p.personality = 'ambicioso';
+    p.morale = 70;
+    const offer = maybeIncomingOffer(c, makeRng(2), true, p.id, 1.1)!;
+    const r = rejectOffer(c, offer.id);
+    expect(userClub(r.career).squad.find((x) => x.id === p.id)!.morale).toBe(60);
+    expect(r.career.offers).toHaveLength(0);
+  });
+
+  test('renovar solo con 2 o menos años y con las condiciones anunciadas', () => {
+    const c = fresh();
+    const p = userClub(c).squad[3];
+    p.contract = 3;
+    expect(renewContract(c, p.id).ok).toBe(false);
+    p.contract = 1;
+    const terms = renewalTerms(p);
+    const r = renewContract(c, p.id);
+    const after = userClub(r.career).squad.find((x) => x.id === p.id)!;
+    expect(after.wage).toBe(terms.wage);
+    expect(after.contract).toBe(terms.years);
+  });
+
+  test('regatear tiene coste: si falla, el precio sube un 20% y ya no admite rebajas', () => {
+    let failed = false, succeeded = false;
+    for (let seed = 1; seed <= 40 && !(failed && succeeded); seed++) {
+      const c = fresh('montalban', seed);
+      const target = [...c.market].filter((m) => m.age > 20 && m.age < 30).sort((a, b) => a.price - b.price)[0];
+      const r = buyPlayer(c, target.id, true);
+      if (r.ok) {
+        succeeded = true;
+        expect(r.career.balance).toBe(c.balance - roundMoney(target.price * 0.85));
+        expect(userClub(r.career).squad.some((p) => p.id === target.id)).toBe(true);
+      } else {
+        failed = true;
+        const m = r.career.market.find((x) => x.id === target.id)!;
+        expect(m.hardened).toBe(true);
+        expect(m.price).toBeGreaterThan(target.price);
+        expect(r.career.balance).toBe(c.balance);
+        expect(buyPlayer(r.career, target.id, true).msg).toMatch(/no admite rebajas/);
+        const full = buyPlayer(r.career, target.id);
+        expect(full.ok).toBe(true);
+        expect(full.career.balance).toBe(r.career.balance - m.price);
+      }
+    }
+    expect(failed && succeeded).toBe(true);
+  });
+
+  test('el mercado incluye un fichaje estrella por encima del nivel del once', () => {
+    const c = fresh('sierranegra', 5);
+    const star = c.market.find((m) => m.star)!;
+    expect(star).toBeDefined();
+    const ref = [...userClub(c).squad].sort((a, b) => b.ovr - a.ovr).slice(0, 14).reduce((s, p) => s + p.ovr, 0) / 14;
+    expect(star.ovr).toBeGreaterThan(ref + 4);
+  });
+
+  test('no se puede superar el máximo de plantilla', () => {
+    const c = fresh();
+    const squad = userClub(c).squad;
+    const rng = makeRng(9);
+    while (squad.length < MAX_SQUAD) squad.push(makePlayer(rng, { pos: 'MC', ovr: 50, age: 20, pot: 60 }));
+    const cheapest = [...c.market].sort((a, b) => a.price - b.price)[0];
+    const r = buyPlayer(c, cheapest.id);
+    expect(r.ok).toBe(false);
+    expect(r.msg).toMatch(/Plantilla completa/);
+  });
+
+  test('vender al capitán nombra a otro y mantiene un once válido', () => {
+    const c = fresh();
+    const cap = userClub(c).captainId!;
+    const r = quickSell(c, cap);
+    expect(r.ok).toBe(true);
+    const cl = userClub(r.career);
+    expect(cl.captainId).toBeDefined();
+    expect(cl.captainId).not.toBe(cap);
+    expect(cl.squad.some((x) => x.id === cl.captainId)).toBe(true);
+    expect(r.career.lineup.filter(Boolean)).toHaveLength(11);
+    expect(r.career.balance).toBe(c.balance + quickSalePrice(userClub(c).squad.find((x) => x.id === cap)!));
+  });
+});
+
+describe('cambio de temporada', () => {
+  test('contratos, cantera, ascensos y reinicio de la temporada', () => {
+    let c = play(fresh('montalban', 21), totalMatchdays(fresh()));
+    if (c.phase === 'fired') c = { ...c, phase: 'season_end' };
+    expect(c.phase).toBe('season_end');
+    const expiring = expiringPlayers(c);
+    expect(expiring.length).toBeGreaterThan(0);
+    const keep = expiring[0];
+    const terms = renewalTerms(keep);
+    const relegated = c.pendingSeason!.relegated;
+    const oldIds = new Set(userClub(c).squad.map((p) => p.id));
+    const next = startNextSeason(c, [keep.id]);
+    const squad = userClub(next).squad;
+
+    expect(next.season).toBe(2);
+    expect(squad.find((p) => p.id === keep.id)).toMatchObject({ contract: terms.years, wage: terms.wage });
+    for (const p of expiring.slice(1)) expect(squad.some((x) => x.id === p.id)).toBe(false);
+    const youth = squad.filter((p) => !oldIds.has(p.id));
+    expect(youth).toHaveLength(2);
+    for (const y of youth) { expect(y.academy).toBe(true); expect(y.age).toBeLessThanOrEqual(17); }
+    for (const id of relegated) expect(next.clubs.some((x) => x.id === id)).toBe(false);
+    for (const id of relegated) expect(next.reserveClubs).toContain(id);
+    expect(next.clubs).toHaveLength(10);
+    for (const cl of next.clubs) if (cl.id !== next.clubId) expect(cl.squad.length).toBeGreaterThanOrEqual(22);
+    for (const cl of next.clubs) for (const p of cl.squad) expect(p.season.apps).toBe(0);
+    expect(next.fixtures.every((f) => !f.result)).toBe(true);
+    expect(next.results).toHaveLength(0);
+    expect(next.pendingSeason).toBeUndefined();
+    expect(next.history).toHaveLength(1);
+    expect(next.mods).toMatchObject({ sponsorClause: 0, bonusMult: 1, staffCuts: false });
+    expect(next.challenges.every((x) => !x.done)).toBe(true);
+    expect(next.lineup.filter(Boolean)).toHaveLength(11);
+  });
+});
+
+describe('eventos', () => {
+  // Una carrera a mitad de temporada con condiciones variadas para que casi todos los eventos sean elegibles.
+  function stage(): Career {
+    const c = play(fresh('puertoclaro', 3), 8);
+    const sq = userClub(c).squad;
+    sq[5].morale = 20; sq[5].personality = 'ambicioso';             // quiere_salir
+    const kid = sq.find((p) => p.age <= 20 && p.pot - p.ovr >= 8);  // canterano_minutos
+    if (kid) c.lineup = c.lineup.map((id) => (id === kid.id ? null : id));
+    c.results = c.results.map((r) => (r.home === c.clubId ? { ...r, hg: 0, ag: 2 } : { ...r, hg: 2, ag: 0 })); // malos resultados
+    c.stats.streak = -3;
+    return c;
+  }
+
+  const fingerprint = (c: Career) => JSON.stringify([c.balance, c.board, c.fans, c.mods, c.offers, c.lineup, userClub(c).squad.map((p) => [p.id, p.ovr, p.pot, p.morale, p.wage, p.contract, p.out, p.fitness, p.form]), userClub(c).approach]);
+
+  test('el escenario cubre casi todos los eventos (los tests no se saltan en silencio)', () => {
+    const base = stage();
+    const eligible = EVENT_IDS.filter((id) => eventEligible(base, id));
+    expect(eligible.length, `elegibles: ${eligible.join(', ')}`).toBeGreaterThanOrEqual(10);
+  });
+
+  for (const id of EVENT_IDS) {
+    test(`cada opción de «${id}» cambia el estado`, () => {
+      const base = stage();
+      if (!eventEligible(base, id)) return; // condiciones no reproducibles en este escenario
+      const probe = structuredClone(base);
+      const ev = forceEvent(probe, id, makeRng(4));
+      if (!ev) return;
+      for (const ch of ev.choices) {
+        const before = structuredClone(probe);
+        const r = resolveEvent(before, ev.id, ch.id);
+        if (r.blocked) continue;
+        expect(r.career.events.some((e) => e.id === ev.id)).toBe(false);
+        expect(r.outcome.length).toBeGreaterThan(5);
+        expect(fingerprint(r.career), `${id}/${ch.id} no cambia nada`).not.toBe(fingerprint(before));
+      }
+    });
+  }
+});

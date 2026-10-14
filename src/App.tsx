@@ -1,0 +1,326 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Career, HalftimeChange, MatchResult, Meta } from './game/types';
+import { createCareer, kickoffMatchday, resumeMatchday, simulateUntilDecision, type NewCareerOptions, type QuickSim } from './game/career';
+import { startNextSeason } from './game/season';
+import { hasPlayed, positionLabel, positionOf, userClub } from './game/league';
+import { resolveEvent } from './game/events';
+import { ACHIEVEMENTS, newlyUnlocked } from './game/progression';
+import { REV_KEY, clearCareer, downloadSave, exportableSave, loadCareer, loadMeta, readRev, saveMeta, writeCareer, type LoadResult } from './game/save';
+import type { TxResult } from './game/transfers';
+import { useAiStatus, useNarratives } from './narrativeClient';
+import { Onboarding } from './ui/Onboarding';
+import { Shell, type Screen } from './ui/Shell';
+import { Dashboard } from './ui/Dashboard';
+import { Squad } from './ui/Squad';
+import { Tactics } from './ui/Tactics';
+import { Transfers } from './ui/Transfers';
+import { League } from './ui/League';
+import { News } from './ui/News';
+import { Achievements } from './ui/Achievements';
+import { Matchday } from './ui/Matchday';
+import { EventModal, OutcomeModal } from './ui/EventModal';
+import { SeasonEnd } from './ui/SeasonEnd';
+import { GameOver } from './ui/GameOver';
+import { Recovery } from './ui/Recovery';
+import { Modal, Icon } from './ui/kit';
+import { QuickSimSummary } from './ui/QuickSimSummary';
+
+export interface Toast { id: number; text: string; tone: 'pos' | 'neg' | 'neu' | 'gold' }
+export type Notify = (text: string, tone?: Toast['tone']) => void;
+/** Los componentes piden una operación; App la ejecuta sobre el estado más reciente. */
+export type Act = (op: (c: Career) => TxResult) => TxResult;
+
+let toastSeq = 0;
+type Problem = Extract<LoadResult, { status: 'corrupt' | 'future' }>;
+
+export default function App() {
+  const [boot] = useState<LoadResult>(loadCareer);
+  const [career, setCareerState] = useState<Career | null>(boot.status === 'ok' ? boot.career : null);
+  const [problem, setProblem] = useState<Problem | null>(boot.status === 'corrupt' || boot.status === 'future' ? boot : null);
+  const [meta, setMeta] = useState<Meta>(loadMeta);
+  const [screen, setScreen] = useState<Screen>('inicio');
+  const [matchOpen, setMatchOpen] = useState(() => boot.status === 'ok' && !!boot.career.pendingMatch);
+  const [quick, setQuick] = useState<QuickSim | null>(null);
+  const [live, setLive] = useState<MatchResult | null>(null);
+  const [eventHidden, setEventHidden] = useState(false);
+  const [outcome, setOutcome] = useState<{ label: string; text: string } | null>(null);
+  const [confirmNew, setConfirmNew] = useState(false);
+  const [stale, setStale] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const ai = useAiStatus();
+  const toasted = useRef(new Set<string>());
+
+  // Fuente única de verdad para las acciones: siempre el estado más reciente.
+  const careerRef = useRef(career);
+  const revRef = useRef(boot.status === 'ok' ? boot.rev : readRev());
+  const savedRef = useRef<Career | null>(career); // lo que ya está en disco: no se reescribe
+  const warnedRef = useRef(false);
+
+  const commit = useCallback((next: Career | null) => {
+    careerRef.current = next;
+    setCareerState(next);
+  }, []);
+  const update = useCallback((fn: (c: Career) => Career) => {
+    const cur = careerRef.current;
+    if (cur) commit(fn(cur));
+  }, [commit]);
+
+  useNarratives(career, update, ai ? ai.ai : null);
+
+  const notify: Notify = useCallback((text, tone = 'neu') => {
+    const id = ++toastSeq;
+    setToasts((t) => [...t.slice(-3), { id, text, tone }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
+  }, []);
+
+  // Guardado con control de revisión: si otra pestaña escribió antes, no se sobrescribe.
+  useEffect(() => {
+    if (!career || stale || career === savedRef.current) return;
+    const r = writeCareer(career, revRef.current);
+    if (r.ok) {
+      revRef.current = r.rev;
+      savedRef.current = career;
+    } else if (r.reason === 'conflict') {
+      setStale(true);
+    } else if (!warnedRef.current) {
+      warnedRef.current = true;
+      notify(r.reason === 'quota' ? 'No se pudo guardar: el almacenamiento del navegador está lleno.' : 'Este navegador no permite guardar: la partida se perderá al cerrar.', 'neg');
+    }
+  }, [career, stale, notify]);
+
+  // Otra pestaña ha guardado: esta deja de escribir hasta cargar la versión más reciente.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === REV_KEY && Number(e.newValue) !== revRef.current) setStale(true);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  useEffect(() => saveMeta(meta), [meta]);
+
+  // Logros: se evalúan sobre el estado real (al cerrar el partido, para no destripar el resultado)
+  useEffect(() => {
+    if (!career || matchOpen || quick) return;
+    const ids = newlyUnlocked(career, meta).filter((id) => !toasted.current.has(id));
+    if (!ids.length) return;
+    ids.forEach((id) => toasted.current.add(id));
+    const club = userClub(career).name;
+    setMeta((m) => ({ ...m, unlocked: { ...m.unlocked, ...Object.fromEntries(ids.map((id) => [id, { season: career.season, club, date: new Date().toISOString() }])) } }));
+    for (const id of ids) notify(`Logro desbloqueado: ${ACHIEVEMENTS.find((a) => a.id === id)!.name}`, 'gold');
+  }, [career, meta, notify, matchOpen, quick]);
+
+  // Historial de carreras terminadas
+  useEffect(() => {
+    if (career?.phase !== 'fired' || meta.careers.some((x) => x.id === career.id)) return;
+    setMeta((m) => ({ ...m, careers: [...m.careers, careerRecord(career, 'Destituido')] }));
+  }, [career, meta.careers]);
+
+  useEffect(() => { if (career?.events.length === 0) setEventHidden(false); }, [career?.events.length]);
+
+  const reloadFromDisk = () => {
+    const res = loadCareer();
+    setMatchOpen(false);
+    setLive(null);
+    setOutcome(null);
+    if (res.status === 'ok') {
+      revRef.current = res.rev;
+      savedRef.current = res.career;
+      commit(res.career);
+      if (res.career.pendingMatch) setMatchOpen(true);
+    } else {
+      revRef.current = readRev();
+      savedRef.current = null;
+      commit(null);
+      if (res.status === 'corrupt' || res.status === 'future') setProblem(res);
+    }
+    setStale(false);
+  };
+
+  const start = (o: NewCareerOptions) => {
+    commit(createCareer(o));
+    setScreen('inicio');
+    notify('Contrato firmado. ¡Bienvenido, míster!', 'pos');
+  };
+
+  const adopt = (c: Career, msg: string) => {
+    setProblem(null);
+    commit(c);
+    setScreen('inicio');
+    notify(msg, 'pos');
+  };
+
+  const abandon = () => {
+    const cur = careerRef.current;
+    if (cur && cur.phase !== 'fired' && !meta.careers.some((x) => x.id === cur.id)) {
+      setMeta((m) => ({ ...m, careers: [...m.careers, careerRecord(cur, 'Abandonada')] }));
+    }
+    revRef.current = clearCareer(); // copia de seguridad + borrado explícito
+    savedRef.current = null;
+    commit(null);
+    setConfirmNew(false);
+    setMatchOpen(false);
+    setLive(null);
+  };
+
+  const act: Act = useCallback((op) => {
+    const cur = careerRef.current!;
+    const r = op(cur);
+    if (r.career !== cur) commit(r.career);
+    notify(r.msg, r.ok ? 'pos' : 'neg');
+    return r;
+  }, [commit, notify]);
+
+  const mutate = useCallback((fn: (c: Career) => void) => update((c) => {
+    const n = structuredClone(c);
+    fn(n);
+    return n;
+  }), [update]);
+
+  const choose = (eventId: string, choiceId: string) => {
+    const cur = careerRef.current!;
+    const ev = cur.events.find((e) => e.id === eventId);
+    const r = resolveEvent(cur, eventId, choiceId);
+    if (r.blocked || !ev) {
+      notify(r.outcome || 'Esa opción ya no está disponible.', 'neg');
+      return;
+    }
+    commit(r.career);
+    setOutcome({ label: ev.choices.find((x) => x.id === choiceId)!.label, text: r.outcome });
+  };
+
+  // Primera parte: el partido queda guardado en el descanso (recargar no permite repetirlo).
+  const play = () => {
+    const cur = careerRef.current;
+    if (!cur) return;
+    try {
+      commit(kickoffMatchday(cur).career);
+      setLive(null);
+    } catch (e) {
+      notify((e as Error).message, 'neg');
+    }
+  };
+
+  const resume = (change: HalftimeChange) => {
+    const cur = careerRef.current;
+    if (!cur?.pendingMatch) return;
+    try {
+      const out = resumeMatchday(cur, change);
+      commit(out.career);
+      setLive(out.result);
+    } catch (e) {
+      notify((e as Error).message, 'neg');
+    }
+  };
+
+  const openMatch = () => {
+    const cur = careerRef.current;
+    if (!cur) return;
+    if (cur.events.length && !cur.pendingMatch) { setEventHidden(false); return; }
+    setLive(null);
+    setMatchOpen(true);
+  };
+
+  const quickSim = () => {
+    const cur = careerRef.current;
+    if (!cur || cur.pendingMatch) return;
+    if (cur.events.length) { setEventHidden(false); return; }
+    try {
+      const res = simulateUntilDecision(cur);
+      commit(res.career);
+      setQuick(res);
+    } catch (e) {
+      notify((e as Error).message, 'neg');
+    }
+  };
+
+  if (!career) {
+    if (problem) return <><Recovery problem={problem} onNew={() => setProblem(null)} onRestored={(c) => adopt(c, 'Partida recuperada.')} /><Toasts toasts={toasts} /></>;
+    return <><Onboarding meta={meta} setMeta={setMeta} onStart={start} onRestore={(c) => adopt(c, 'Carrera recuperada.')} onError={(m) => notify(m, 'neg')} /><Toasts toasts={toasts} /></>;
+  }
+
+  let base;
+  if (career.phase === 'fired') base = <GameOver career={career} meta={meta} onNew={abandon} />;
+  else if (career.phase === 'season_end') base = <SeasonEnd career={career} onNext={(ids) => { update((c) => startNextSeason(c, ids)); setScreen('inicio'); notify('¡Arranca la nueva temporada!', 'pos'); }} />;
+  else {
+    const page = {
+      inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} />,
+      plantilla: <Squad career={career} act={act} go={setScreen} />,
+      tacticas: <Tactics career={career} mutate={mutate} />,
+      fichajes: <Transfers career={career} act={act} />,
+      liga: <League career={career} />,
+      noticias: <News career={career} />,
+      logros: <Achievements career={career} meta={meta} setMeta={setMeta} notify={notify} />,
+    }[screen];
+    base = (
+      <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onNewCareer={() => setConfirmNew(true)} ai={ai}>
+        {page}
+      </Shell>
+    );
+  }
+
+  return (
+    <>
+      {base}
+      {matchOpen && (
+        <Matchday
+          career={career}
+          result={live}
+          onKickoff={play}
+          onResume={resume}
+          onClose={() => { if (!careerRef.current?.pendingMatch) { setMatchOpen(false); setLive(null); } }}
+          onTactics={() => { setMatchOpen(false); setScreen('tacticas'); }}
+        />
+      )}
+      {quick && <QuickSimSummary career={career} sim={quick} onClose={() => setQuick(null)} />}
+      {outcome && <OutcomeModal label={outcome.label} text={outcome.text} onClose={() => setOutcome(null)} />}
+      {!outcome && !quick && !matchOpen && career.phase === 'season' && career.events[0] && !eventHidden && (
+        <EventModal key={career.events[0].id} career={career} event={career.events[0]} onChoose={(id) => choose(career.events[0].id, id)} onLater={() => setEventHidden(true)} />
+      )}
+      {confirmNew && (
+        <Modal onClose={() => setConfirmNew(false)} labelledBy="confirm-title">
+          <div className="confirm">
+            <span className="kicker kicker-red"><Icon name="alert" size={14} /> Atención</span>
+            <h2 id="confirm-title">¿Empezar una carrera nueva?</h2>
+            <p>Tu partida actual con <b>{userClub(career).name}</b> (temporada {career.season}, {positionLabel(career)}) se cerrará. Guardaremos una copia de seguridad, pero solo puede haber una carrera activa.</p>
+            <div className="confirm-actions">
+              <button className="btn btn-ghost" onClick={() => { const raw = exportableSave(); if (raw) downloadSave(raw); }}>Descargar copia</button>
+              <button className="btn btn-ghost" onClick={() => setConfirmNew(false)}>Seguir con mi carrera</button>
+              <button className="btn btn-danger" onClick={abandon}>Sí, empezar de cero</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      {stale && (
+        <Modal labelledBy="stale-title">
+          <div className="confirm">
+            <span className="kicker kicker-amber"><Icon name="alert" size={14} /> Otra pestaña</span>
+            <h2 id="stale-title">La partida ha cambiado en otra pestaña</h2>
+            <p>Para no perder ni duplicar progreso, MÍSTER solo guarda desde una pestaña a la vez. Esta pestaña ha dejado de guardar.</p>
+            <div className="confirm-actions">
+              <button className="btn btn-primary" onClick={reloadFromDisk} autoFocus>Cargar la versión más reciente</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      <Toasts toasts={toasts} />
+    </>
+  );
+}
+
+function careerRecord(c: Career, end: string) {
+  const positions = [...c.history.map((h) => h.position), ...(hasPlayed(c) ? [positionOf(c)] : [])];
+  return { id: c.id, manager: c.manager, club: userClub(c).name, seasons: c.season, best: positions.length ? Math.min(...positions) : 0, titles: c.stats.titles, end, date: new Date().toISOString() };
+}
+
+function Toasts({ toasts }: { toasts: Toast[] }) {
+  return (
+    <div className="toasts" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className={`toast toast-${t.tone}`}>
+          {t.tone === 'gold' && <Icon name="trophy" size={16} />}
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}

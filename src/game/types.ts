@@ -1,0 +1,310 @@
+// Typed domain model. The engine (src/game/*) is the single source of truth;
+// UI and AI only read these structures.
+
+export type Position = 'POR' | 'DFC' | 'LAT' | 'MCD' | 'MC' | 'MCO' | 'EXT' | 'DC';
+export type Formation = '4-3-3' | '4-4-2' | '4-2-3-1' | '3-5-2' | '5-3-2';
+export type Approach = 'defensivo' | 'equilibrado' | 'ofensivo' | 'contragolpe';
+export type Difficulty = 'facil' | 'normal' | 'dificil';
+export type Personality =
+  | 'lider' | 'profesional' | 'ambicioso' | 'temperamental'
+  | 'leal' | 'irregular' | 'tranquilo' | 'showman';
+export type CrestPattern = 'stripes' | 'hoops' | 'halves' | 'sash' | 'chevron' | 'quarters' | 'plain' | 'cross';
+
+export interface SeasonStats {
+  apps: number; goals: number; assists: number; ratingSum: number;
+  cleanSheets: number; yellow: number; red: number; motm: number;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  age: number;
+  nat: string;
+  pos: Position;
+  ovr: number;
+  pot: number;
+  wage: number;        // € por temporada
+  contract: number;    // temporadas restantes
+  morale: number;      // 0-100
+  form: number;        // media móvil de valoraciones (4-9.5)
+  fitness: number;     // 0-100
+  personality: Personality;
+  number: number;
+  academy: boolean;
+  boughtFor?: number;
+  signedSeason?: number;
+  out?: { kind: 'lesion' | 'sancion'; matches: number };
+  season: SeasonStats;
+  startOvr: number;    // media al empezar la temporada
+}
+
+export interface ClubIdentity {
+  id: string;
+  name: string;
+  short: string;
+  city: string;
+  stadium: string;
+  founded: number;
+  colors: [string, string];
+  pattern: CrestPattern;
+}
+
+export interface Club extends ClubIdentity {
+  base: number;        // nivel de referencia del club
+  squad: Player[];
+  formation: Formation;
+  approach: Approach;
+  style: Approach;     // planteamiento habitual de la IA (visible en la previa)
+  homeAdv: number;     // ventaja de jugar en casa (1.1 por defecto)
+  captainId?: string;
+}
+
+// ——— Partido en curso (serializable: se guarda en el descanso) ———
+export interface SideState {
+  clubId: string;
+  lineup: string[];            // once actual, en el orden de los puestos de la formación
+  starters: string[];
+  formation: Formation;
+  approach: Approach;
+  openingApproach: Approach;
+  boost: number;
+  eff: number[];
+  active: boolean[];
+  yellows: string[];
+  sentOff: string[];
+  reds: number; goals: number; shots: number; onTarget: number; xg: number; saves: number;
+  cardMult: number;            // charla del descanso
+  concededMult: number;
+  talk?: 'exigir' | 'calmar';
+  subs: { out: string; in: string; min: number }[];
+}
+
+export interface LiveMatch {
+  meta: { season: number; md: number; fixtureId: string; neutral?: boolean; friendly?: boolean };
+  home: SideState;
+  away: SideState;
+  possH: number;
+  minute: number;              // último minuto simulado
+  end: number;                 // final con el añadido
+  events: MatchEvent[];
+  tally: Record<string, { goals: number; assists: number; saves: number; yellow: number; red: number }>;
+}
+
+export interface HalftimeChange {
+  approach?: Approach;
+  talk?: 'exigir' | 'calmar';
+  subs?: { out: string; in: string }[];
+}
+
+export interface PendingMatch {
+  live: LiveMatch;
+  rngState: number;
+}
+
+export interface Fixture {
+  id: string;
+  md: number;
+  home: string;
+  away: string;
+  result?: { hg: number; ag: number };
+}
+
+export type MatchEventType = 'gol' | 'amarilla' | 'roja' | 'lesion' | 'parada' | 'palo' | 'descanso' | 'final';
+
+export interface MatchEvent {
+  min: number;
+  type: MatchEventType;
+  side: 'home' | 'away' | null;
+  playerId?: string;
+  player?: string;
+  assist?: string;
+  assistId?: string;
+  penalty?: boolean;
+  matches?: number;   // partidos de baja (lesiones)
+}
+
+export interface PlayerRating {
+  id: string; name: string; side: 'home' | 'away'; pos: Position; slot: Position;
+  rating: number; goals: number; assists: number;
+}
+
+export interface MatchResult {
+  fixtureId: string;
+  season: number;
+  md: number;
+  home: string;
+  away: string;
+  hg: number;
+  ag: number;
+  events: MatchEvent[];
+  stats: { possession: [number, number]; shots: [number, number]; onTarget: [number, number]; xg: [number, number] };
+  ratings: PlayerRating[];
+  mvp: string;
+  lineups: { home: string[]; away: string[] };
+  subs?: { side: 'home' | 'away'; out: string; in: string; min: number }[];
+  approaches?: { home: [Approach, Approach]; away: [Approach, Approach] }; // primera y segunda parte
+  friendly?: boolean;
+}
+
+export type NewsKind = 'cronica' | 'mercado' | 'junta' | 'vestuario' | 'liga' | 'rumor' | 'prensa' | 'temporada' | 'cantera' | 'finanzas';
+export type Tone = 'pos' | 'neg' | 'neu';
+
+export interface NewsItem {
+  id: string;
+  season: number;
+  md: number;
+  kind: NewsKind;
+  title: string;
+  body: string;
+  quote?: { text: string; by: string };
+  tone: Tone;
+  ai: boolean;
+}
+
+export interface EffectTag { text: string; tone: Tone }
+
+export interface EventChoice {
+  id: string;
+  label: string;
+  desc: string;
+  effects: EffectTag[];
+  disabled?: string;
+}
+
+export interface GameEvent {
+  id: string;
+  def: string;
+  season: number;
+  md: number;
+  kicker: string;
+  title: string;
+  body: string;
+  playerId?: string;
+  data: Record<string, number | string>;
+  choices: EventChoice[];
+  ai: boolean;
+}
+
+export interface MarketPlayer extends Player {
+  fromClub: string;
+  price: number;
+  wageDemand: number;
+  hardened?: boolean;   // tras un regateo fallido: más caro y sin rebajas
+  star?: boolean;       // fichaje de nivel superior al del once (caro, salario alto)
+}
+
+export interface Offer {
+  id: string;
+  playerId: string;
+  fromClub: string;
+  amount: number;
+  expiresMd: number;
+}
+
+export interface Challenge {
+  id: string;
+  target: number;
+  done: boolean;
+}
+
+export interface LedgerEntry { season: number; md: number; label: string; amount: number }
+
+export interface SeasonSummary {
+  season: number;
+  year: number;
+  position: number;
+  target: number;
+  met: boolean;
+  points: number;
+  w: number; d: number; l: number; gf: number; ga: number;
+  prize: number;
+  bonus: number;
+  sponsorPenalty: number;
+  topScorer?: { name: string; goals: number };
+  bestPlayer?: { name: string; avg: number };
+  breakout?: { name: string; from: number; to: number; age: number };
+  champion: string;
+  relegated: string[];
+  boardDelta: number;
+  changes: { name: string; age: number; from: number; to: number }[];
+  story: { id: string; title: string; body: string; ai: boolean };
+}
+
+export interface NarrativeRequest {
+  id: string;
+  kind: 'cronica' | 'noticia' | 'evento' | 'temporada';
+  target: 'news' | 'event' | 'season';
+  targetId: string;
+  facts: Record<string, unknown>;
+}
+
+export interface CareerStats {
+  wins: number; draws: number; losses: number;
+  streak: number;        // >0 victorias seguidas, <0 derrotas seguidas
+  unbeaten: number;
+  bestStreak: number;
+  signedU21: number;
+  profitSales: number;
+  bigWins: number;
+  top3: number;
+  titles: number;
+  overObjective: number;
+  seasonsDone: number;
+  maxBalance: number;
+  midTableSierra: number;
+}
+
+export interface Career {
+  version: number;
+  id: string;
+  seed: number;
+  daily: boolean;
+  manager: string;
+  clubId: string;
+  difficulty: Difficulty;
+  season: number;
+  year: number;
+  md: number;                 // próxima jornada (1..totalMd)
+  phase: 'season' | 'season_end' | 'fired';
+  firedReason?: string;
+  clubs: Club[];
+  reserveClubs: string[];     // ids de clubes que pueden ascender
+  fixtures: Fixture[];
+  results: MatchResult[];     // partidos del usuario en la temporada actual
+  lineup: (string | null)[];
+  balance: number;
+  ledger: LedgerEntry[];
+  board: { confidence: number; target: number; originalTarget: number };
+  fans: number;
+  news: NewsItem[];
+  events: GameEvent[];        // pendientes de decisión
+  eventLog: Record<string, number>;
+  market: MarketPlayer[];
+  offers: Offer[];
+  challenges: Challenge[];
+  stats: CareerStats;
+  seasonLog: { beatLeader: number; boldPress: number };
+  mods: {
+    loanPerMd: number; loanLeft: number;
+    staffCuts: boolean;
+    sponsorClause: number;
+    oppBoost: number;          // próximo rival motivado (rueda de prensa)
+    pressBold: boolean;
+    bonusMult: number;
+    stadiumNamed: boolean;                 // el naming del estadio es permanente
+    devPlans: Record<string, number>;      // jugador → temporada en la que tuvo plan de desarrollo
+  };
+  history: SeasonSummary[];
+  pendingSeason?: SeasonSummary;
+  narratives: NarrativeRequest[];
+  lastMatchId?: string;
+  pendingMatch?: PendingMatch;  // partido del usuario detenido en el descanso
+  perks: string[];
+}
+
+export interface Meta {
+  unlocked: Record<string, { season: number; club: string; date: string }>;
+  spent: number;
+  perks: string[];
+  careers: { id: string; manager: string; club: string; seasons: number; best: number; titles: number; end: string; date: string }[];
+}

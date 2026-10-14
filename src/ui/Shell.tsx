@@ -1,0 +1,118 @@
+import type { ReactNode } from 'react';
+import type { Career } from '../game/types';
+import { LEAGUE_NAME } from '../game/data';
+import { nextFixture, positionLabel, totalMatchdays, userClub } from '../game/league';
+import { fmtMoney } from '../game/common';
+import { Crest, Icon, seasonLabel } from './kit';
+
+export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'fichajes' | 'liga' | 'noticias' | 'logros';
+
+const NAV: { id: Screen; label: string; icon: string }[] = [
+  { id: 'inicio', label: 'Inicio', icon: 'home' },
+  { id: 'plantilla', label: 'Plantilla', icon: 'squad' },
+  { id: 'tacticas', label: 'Tácticas', icon: 'tactics' },
+  { id: 'fichajes', label: 'Fichajes', icon: 'transfers' },
+  { id: 'liga', label: 'Liga', icon: 'table' },
+  { id: 'noticias', label: 'Noticias', icon: 'news' },
+  { id: 'logros', label: 'Logros', icon: 'trophy' },
+];
+
+const TITLES: Record<Screen, string> = {
+  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', fichajes: 'Mercado de fichajes',
+  liga: LEAGUE_NAME, noticias: 'Sala de prensa', logros: 'Logros y legado',
+};
+
+export function Shell({ career, screen, go, onPlay, onQuickSim, onNewCareer, ai, children }: {
+  career: Career; screen: Screen; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; onNewCareer: () => void;
+  ai: { ai: boolean; model: string | null } | null; children: ReactNode;
+}) {
+  const club = userClub(career);
+  const pos = positionLabel(career);
+  const halftime = !!career.pendingMatch;
+  const pending = career.events.length > 0 && !halftime;
+  const fx = nextFixture(career);
+  const badge = (id: Screen) => (id === 'fichajes' && career.offers.length ? career.offers.length : 0);
+
+  return (
+    <div className="app" style={{ ['--club-a' as string]: club.colors[0], ['--club-b' as string]: club.colors[1] }}>
+      <aside className="sidebar">
+        <div className="side-club">
+          <Crest club={club} size={52} />
+          <div>
+            <div className="side-club-name">{club.name}</div>
+            <div className="side-club-meta">{pos} · {LEAGUE_NAME}</div>
+          </div>
+        </div>
+        <nav className="side-nav" aria-label="Secciones">
+          {NAV.map((n) => (
+            <button key={n.id} className={`side-link ${screen === n.id ? 'active' : ''}`} onClick={() => go(n.id)} aria-current={screen === n.id ? 'page' : undefined}>
+              <Icon name={n.icon} />
+              <span>{n.label}</span>
+              {badge(n.id) > 0 && <em className="nav-badge">{badge(n.id)}</em>}
+            </button>
+          ))}
+        </nav>
+        <div className="side-foot">
+          <div className="side-manager">
+            <Icon name="user" size={16} />
+            <div>
+              <b>{career.manager}</b>
+              <span>{career.daily ? 'Reto diario · ' : ''}{{ facil: 'Fácil', normal: 'Normal', dificil: 'Difícil' }[career.difficulty]}</span>
+            </div>
+          </div>
+          <div className={`ai-status ${ai?.ai ? 'on' : ''}`} title={ai?.ai ? `Narrativa generada con ${ai.model}` : 'Sin clave de IA: narrador local'}>
+            <Icon name="spark" size={13} /> {ai === null ? 'Conectando…' : ai.ai ? 'Narrativa IA activa' : 'Narrador local'}
+          </div>
+          <button className="side-new" onClick={onNewCareer}><Icon name="logout" size={15} /> Nueva carrera</button>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="topbar-title">
+            <span className="kicker">Temporada {seasonLabel(career.year)} · Jornada {Math.min(career.md, totalMatchdays(career))} de {totalMatchdays(career)}</span>
+            <h1>{TITLES[screen]}</h1>
+          </div>
+          <div className="topbar-right">
+            <div className="top-stat" title="Caja del club">
+              <span>Caja</span>
+              <b className={career.balance < 0 ? 'neg' : ''}>{fmtMoney(career.balance)}</b>
+            </div>
+            <div className="top-stat hide-sm" title="Confianza de la junta">
+              <span>Junta</span>
+              <b className={career.board.confidence < 30 ? 'neg' : career.board.confidence > 65 ? 'pos' : ''}>{Math.round(career.board.confidence)}</b>
+            </div>
+            <button className="btn btn-ghost btn-quick" onClick={onQuickSim} disabled={!fx || pending || halftime} title="Juega las jornadas seguidas y se detiene ante la próxima decisión, oferta o final de temporada">
+              <Icon name="bolt" size={14} /> Simular hasta decisión
+            </button>
+            <button className={`btn btn-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} disabled={!fx && !pending && !halftime}>
+              {halftime ? <><Icon name="play" size={14} /> Continuar partido</> : pending ? <><Icon name="alert" size={16} /> Decisión pendiente</> : <><Icon name="play" size={14} /> Jugar jornada</>}
+            </button>
+          </div>
+        </header>
+        <div className="mobile-head">
+          <Crest club={club} size={34} />
+          <div className="mobile-head-txt">
+            <b>{club.name}</b>
+            <span>{pos} · J{Math.min(career.md, totalMatchdays(career))} · {fmtMoney(career.balance)}</span>
+          </div>
+          <button className="icon-btn" onClick={onNewCareer} aria-label="Nueva carrera"><Icon name="logout" size={18} /></button>
+        </div>
+        <main className="content" key={screen}>{children}</main>
+      </div>
+
+      <nav className="bottom-nav" aria-label="Secciones">
+        {NAV.map((n) => (
+          <button key={n.id} className={screen === n.id ? 'active' : ''} onClick={() => go(n.id)}>
+            <Icon name={n.icon} size={20} />
+            <span>{n.label}</span>
+            {badge(n.id) > 0 && <em className="nav-badge">{badge(n.id)}</em>}
+          </button>
+        ))}
+      </nav>
+      <button className={`fab-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} aria-label={pending ? 'Resolver decisión pendiente' : 'Jugar jornada'}>
+        {pending ? <Icon name="alert" size={22} /> : <Icon name="play" size={20} />}
+      </button>
+    </div>
+  );
+}

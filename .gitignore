@@ -1,0 +1,19 @@
+# Dependencias y build
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Secretos: solo se versiona .env.example
+.env
+.env.*
+!.env.example
+
+# Temporales de scripts y herramientas
+.diag/
+*.log
+*.tmp
+.impeccable/
+.claude/settings.local.json
+.DS_Store
+Thumbs.db

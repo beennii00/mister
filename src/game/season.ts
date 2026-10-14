@@ -1,0 +1,271 @@
+// Cierre de temporada y transición a la siguiente.
+import type { Career, Player, Position, SeasonSummary } from './types';
+import { DIFFICULTY, LEAGUE_NAME, POSITION_LABEL, emptySeason, makeClub, makePlayer, assignNumbers, profile, roundMoney } from './data';
+import { club, makeFixtures, objectiveLabel, table, userClub } from './league';
+import { clubStrength } from './team';
+import { makeRng, clamp, type Rng } from './rng';
+import { addNews, board, ensureLineup, finances, fmtMoney, money } from './common';
+import { seasonStoryText } from './narrative';
+import { generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
+import { newChallenges } from './progression';
+
+export const PRIZES = [12, 9, 7, 5.5, 4.5, 3.5, 3, 2.5, 2, 1.5].map((m) => m * 1_000_000);
+
+function develop(p: Player, rng: Rng, penalty: number) {
+  const mf = clamp(p.season.apps / 11, 0, 1);
+  let g: number;
+  if (p.age <= 23) g = (p.pot - p.ovr) * (0.12 + 0.18 * mf) + rng.normal(0, 1.1) - penalty;
+  else if (p.age <= 28) g = Math.max(0, p.pot - p.ovr) * 0.35 + rng.normal(0.2, 0.9);
+  else if (p.age <= 31) g = rng.normal(-0.6, 1);
+  else g = -(p.age - 30) * 0.7 + rng.normal(0, 1);
+  g = Math.round(g);
+  if (p.age <= 23) g = clamp(g, -1, Math.max(1, p.pot - p.ovr + 1));
+  p.ovr = clamp(p.ovr + g, 40, 94);
+  p.pot = p.age >= 30 ? p.ovr : Math.max(p.pot, p.ovr);
+}
+
+/** Se ejecuta tras la última jornada: evalúa objetivos, premios y desarrollo. */
+export function finishSeason(c: Career, rng: Rng) {
+  const tbl = table(c);
+  const pos = tbl.findIndex((r) => r.clubId === c.clubId) + 1;
+  const row = tbl[pos - 1];
+  const me = userClub(c);
+  const fin = finances(c);
+  const met = pos <= c.board.target;
+  const prize = PRIZES[pos - 1] ?? PRIZES[PRIZES.length - 1];
+  const bonus = met ? roundMoney(fin.bonus * c.mods.bonusMult) : 0;
+  const sponsorPenalty = met ? 0 : c.mods.sponsorClause;
+
+  const scorer = [...me.squad].sort((a, b) => b.season.goals - a.season.goals)[0];
+  const best = me.squad.filter((p) => p.season.apps >= 6).sort((a, b) => b.season.ratingSum / b.season.apps - a.season.ratingSum / a.season.apps)[0];
+
+  // Desarrollo de todos los jugadores de la liga
+  const before = new Map(me.squad.map((p) => [p.id, p.ovr]));
+  for (const cl of c.clubs) for (const p of cl.squad) develop(p, rng, cl.id === c.clubId && c.mods.staffCuts ? 1 : 0);
+  const changes = me.squad
+    .map((p) => ({ name: p.name, age: p.age, from: before.get(p.id)!, to: p.ovr }))
+    .filter((x) => x.to !== x.from)
+    .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from))
+    .slice(0, 8);
+  const breakout = changes.filter((x) => x.age <= 23 && x.to > x.from).sort((a, b) => b.to - b.from - (a.to - a.from))[0];
+
+  money(c, prize, `Premio por la ${pos}ª posición`);
+  if (bonus) money(c, bonus, 'Prima por objetivo cumplido');
+  if (sponsorPenalty) money(c, -sponsorPenalty, 'Cláusula de patrocinio');
+
+  const boardDelta = met ? 10 + (pos < c.board.target ? 6 : 0) : -(pos - c.board.target) * 5;
+  board(c, boardDelta);
+  if (pos <= 3) c.stats.top3++;
+  if (pos === 1) c.stats.titles++;
+  if (pos < c.board.target) c.stats.overObjective++;
+  if (c.clubId === 'sierranegra' && pos <= c.clubs.length / 2) c.stats.midTableSierra++;
+  c.stats.seasonsDone++;
+
+  const relegated = tbl.slice(-2).map((r) => r.clubId);
+  const yearLabel = `${c.year}/${String((c.year + 1) % 100).padStart(2, '0')}`;
+  const facts = {
+    club: me.name, mister: c.manager, temporada: yearLabel, posicion: pos, objetivo: objectiveLabel(c.board.target), cumplido: met,
+    puntos: row.pts, campeon: club(c, tbl[0].clubId).name,
+    maximoGoleador: scorer?.season.goals ? scorer.name : undefined, golesGoleador: scorer?.season.goals,
+    revelacion: breakout?.name, premio: fmtMoney(prize + bonus),
+  };
+  const story = seasonStoryText(facts, rng);
+  const summary: SeasonSummary = {
+    season: c.season, year: c.year, position: pos, target: c.board.target, met, points: row.pts,
+    w: row.w, d: row.d, l: row.l, gf: row.gf, ga: row.ga, prize, bonus, sponsorPenalty,
+    topScorer: scorer?.season.goals ? { name: scorer.name, goals: scorer.season.goals } : undefined,
+    bestPlayer: best ? { name: best.name, avg: Math.round((best.season.ratingSum / best.season.apps) * 100) / 100 } : undefined,
+    breakout: breakout ? { name: breakout.name, from: breakout.from, to: breakout.to, age: breakout.age } : undefined,
+    champion: tbl[0].clubId, relegated, boardDelta, changes,
+    story: { id: `t${c.season}`, title: story.title, body: story.body, ai: false },
+  };
+  c.pendingSeason = summary;
+  c.narratives.push({
+    id: `r-t${c.season}`, kind: 'temporada', target: 'season', targetId: summary.story.id,
+    facts: { ...facts, victorias: row.w, empates: row.d, derrotas: row.l, golesFavor: row.gf, golesContra: row.ga, mejorJugador: summary.bestPlayer?.name, confianzaJunta: Math.round(c.board.confidence), descendidos: relegated.map((id) => club(c, id).name) },
+  });
+  addNews(c, 'temporada', story, met ? 'pos' : 'neg');
+
+  if (relegated.includes(c.clubId)) {
+    c.phase = 'fired';
+    c.firedReason = `${me.name} ha descendido. La junta prescinde de tus servicios.`;
+  } else if (c.board.confidence < DIFFICULTY[c.difficulty].sackAt) {
+    c.phase = 'fired';
+    c.firedReason = `Temporada por debajo de lo exigido: la junta te destituye (confianza ${Math.round(c.board.confidence)}/100).`;
+  } else {
+    c.phase = 'season_end';
+  }
+}
+
+export const expiringPlayers = (c: Career) => userClub(c).squad.filter((p) => p.contract <= 1);
+
+const NEEDS: Record<Position, number> = { POR: 2, DFC: 4, LAT: 3, MCD: 2, MC: 3, MCO: 1, EXT: 3, DC: 3 };
+
+export function targetFromStrength(c: Career): number {
+  const ranks = c.clubs.map((x) => ({ id: x.id, s: clubStrength(x.squad, x.formation) })).sort((a, b) => b.s - a.s);
+  const rank = ranks.findIndex((x) => x.id === c.clubId) + 1;
+  return rank === 1 ? 1 : rank <= 3 ? 3 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
+}
+
+const OBJ_STEPS = [1, 3, 4, 6, 8];
+
+/** La junta solo endurece el objetivo un escalón por temporada; relajarlo sí puede de golpe. */
+export function nextObjective(c: Career): number {
+  const byRank = targetFromStrength(c);
+  const prev = c.board.originalTarget;
+  const iPrev = OBJ_STEPS.findIndex((x) => x >= prev);
+  const iRank = OBJ_STEPS.indexOf(byRank);
+  return iPrev >= 0 && iRank < iPrev ? OBJ_STEPS[Math.max(0, iPrev - 1)] : byRank;
+}
+
+/**
+ * Mercado de la IA: en verano los rivales cambian de nivel, venden y fichan;
+ * en invierno se refuerzan sobre todo los que están abajo. Devuelve los fichajes más llamativos.
+ */
+export function aiTransferWindow(c: Career, rng: Rng, window: 'verano' | 'invierno', positions: Map<string, number>) {
+  const n = c.clubs.length;
+  const headlines: { club: string; text: string; ovr: number }[] = [];
+  for (const cl of c.clubs) {
+    if (cl.id === c.clubId) continue;
+    const pos = positions.get(cl.id) ?? Math.ceil(n / 2);
+    if (window === 'verano') {
+      const target = profile(cl.id).base + DIFFICULTY[c.difficulty].ai;
+      const drift = (target - cl.base) * 0.35 + rng.normal(0, 1) + (pos <= 3 ? 0.8 : pos >= n - 2 ? -0.6 : 0);
+      cl.base = clamp(Math.round(cl.base + drift), target - 4, target + 4);
+      if (rng.chance(0.25)) {
+        const star = [...cl.squad].sort((a, b) => b.ovr - a.ovr)[0];
+        if (star && star.age <= 30) {
+          cl.squad = cl.squad.filter((p) => p !== star);
+          headlines.push({ club: cl.name, text: `${cl.name} vende a ${star.name} (${star.ovr}) al extranjero`, ovr: star.ovr + 2 });
+        }
+      }
+    }
+    const signings = window === 'verano' ? rng.int(1, 3) : pos >= n - 2 ? 1 : rng.chance(0.2) ? 1 : 0;
+    for (let i = 0; i < signings; i++) {
+      // Refuerza el puesto donde su mejor jugador está más lejos de su nivel
+      const need = (Object.keys(NEEDS) as Position[])
+        .map((p) => ({ p, best: Math.max(0, ...cl.squad.filter((x) => x.pos === p).map((x) => x.ovr)) }))
+        .sort((a, b) => a.best - b.best)[0].p;
+      const ovr = cl.base + rng.int(-3, 2);
+      const signing = makePlayer(rng, { pos: need, age: rng.int(22, 29), ovr, pot: ovr + rng.int(0, 3) });
+      if (cl.squad.length >= 25) {
+        const worst = [...cl.squad].sort((a, b) => a.ovr - b.ovr || b.age - a.age)[0];
+        cl.squad = cl.squad.filter((p) => p !== worst);
+      }
+      cl.squad.push(signing);
+      headlines.push({ club: cl.name, text: `${cl.name} ficha a ${signing.name} (${POSITION_LABEL[need].toLowerCase()}, ${signing.ovr})`, ovr: signing.ovr });
+    }
+    assignNumbers(cl.squad);
+  }
+  const top = headlines.sort((a, b) => b.ovr - a.ovr).slice(0, 4);
+  if (top.length) {
+    addNews(c, 'mercado', {
+      title: window === 'verano' ? 'Así se refuerzan tus rivales este verano' : 'Mercado de invierno: los de abajo mueven ficha',
+      body: top.map((h) => h.text).join('.\n\n') + '.',
+    }, 'neu');
+  }
+  return top;
+}
+
+export function startNextSeason(career: Career, renewIds: string[]): Career {
+  if (career.phase !== 'season_end' || !career.pendingSeason) return career;
+  const c = structuredClone(career);
+  const rng = makeRng(c.seed);
+  const diff = DIFFICULTY[c.difficulty];
+  const finalPos = new Map(table(c).map((r, i) => [r.clubId, i + 1]));
+  c.history.push(c.pendingSeason!);
+  const relegated = c.pendingSeason!.relegated;
+  c.pendingSeason = undefined;
+
+  // Envejecimiento, contratos y retiradas
+  for (const cl of c.clubs) {
+    const isUser = cl.id === c.clubId;
+    const leaving = new Map<Player, 'libre' | 'retiro'>();
+    for (const p of cl.squad) {
+      if (isUser && p.contract <= 1) {
+        if (renewIds.includes(p.id)) { const t = renewalTerms(p); p.wage = t.wage; p.contract = t.years; }
+        else { leaving.set(p, 'libre'); continue; }
+      } else if (p.contract <= 1) p.contract = rng.int(2, 4);
+      else p.contract--;
+      p.age++;
+      p.season = emptySeason();
+      p.startOvr = p.ovr;
+      p.morale = Math.round(65 + (p.morale - 65) * 0.5);
+      p.form = 6.5;
+      p.fitness = 100;
+      delete p.out;
+      if (p.age >= 34 && rng.chance((p.age - 33) * 0.25)) leaving.set(p, 'retiro');
+    }
+    cl.squad = cl.squad.filter((p) => !leaving.has(p));
+    if (isUser) {
+      for (const [p, why] of leaving) {
+        addNews(c, 'vestuario', why === 'retiro'
+          ? { title: `${p.name} cuelga las botas`, body: `A los ${p.age} años, ${p.name} pone fin a su carrera. El club le despide con un homenaje en ${cl.stadium}.` }
+          : { title: `${p.name} se despide del club`, body: `${p.name} termina contrato y abandona ${cl.name} con la carta de libertad. Gracias por todo.` }, 'neu');
+      }
+    } else {
+      // La IA rellena su plantilla con fichajes de su nivel
+      while (cl.squad.length < 22) {
+        const pos = (Object.keys(NEEDS) as Position[]).sort((a, b) => cl.squad.filter((p) => p.pos === a).length - NEEDS[a] - (cl.squad.filter((p) => p.pos === b).length - NEEDS[b]))[0];
+        const age = rng.int(19, 29);
+        cl.squad.push(makePlayer(rng, { pos, age, ovr: cl.base + rng.int(-6, 2), pot: cl.base + rng.int(-2, 6) }));
+      }
+      assignNumbers(cl.squad);
+    }
+  }
+
+  // Ascensos y descensos (la IA)
+  const promoted = rng.shuffle([...c.reserveClubs]).slice(0, relegated.length);
+  c.reserveClubs = [...c.reserveClubs.filter((id) => !promoted.includes(id)), ...relegated];
+  c.clubs = [...c.clubs.filter((x) => !relegated.includes(x.id)), ...promoted.map((id) => makeClub(rng, id, diff.ai))];
+  if (relegated.length) {
+    addNews(c, 'liga', {
+      title: `${promoted.map((id) => profile(id).name).join(' y ')} suben a la ${LEAGUE_NAME}`,
+      body: `${relegated.map((id) => profile(id).name).join(' y ')} bajan a Segunda. ${promoted.map((id) => profile(id).name).join(' y ')} ocupan su lugar con hambre y plantillas por construir.`,
+    }, 'neu');
+  }
+  aiTransferWindow(c, rng, 'verano', finalPos);
+
+  // Cantera
+  const me = userClub(c);
+  const ref = squadRef(me.squad);
+  const academyBonus = (c.perks.includes('cantera') ? 6 : 0) + (c.clubId === 'puertoclaro' ? 4 : 0);
+  const youth = [0, 1].map(() => {
+    const ovr = Math.max(45, ref - rng.int(12, 18));
+    const p = makePlayer(rng, { pos: rng.pick(['DFC', 'LAT', 'MC', 'MCO', 'EXT', 'DC', 'POR', 'MCD'] as Position[]), age: rng.int(16, 17), ovr, pot: Math.min(92, ovr + rng.int(10, 28) + academyBonus), academy: true, nat: 'ESP' });
+    p.contract = 3;
+    return p;
+  });
+  me.squad.push(...youth);
+  assignNumbers(me.squad);
+  addNews(c, 'cantera', {
+    title: `La cantera presenta a ${youth.map((p) => p.name).join(' y ')}`,
+    body: youth.map((p) => `${p.name} (${p.age} años, ${p.pos}): media ${p.ovr}, los técnicos le ven techo de ${p.pot}.`).join('\n\n'),
+  }, 'pos');
+
+  // Nueva temporada
+  c.season++;
+  c.year++;
+  c.md = 1;
+  c.phase = 'season';
+  c.results = [];
+  c.fixtures = makeFixtures(c.clubs.map((x) => x.id), rng, c.season);
+  c.board.target = nextObjective(c);
+  c.board.originalTarget = c.board.target;
+  c.board.confidence = clamp(c.board.confidence, 45, 85);
+  c.mods = { ...c.mods, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1 };
+  c.seasonLog = { beatLeader: 0, boldPress: 0 };
+  c.events = [];
+  c.offers = [];
+  c.challenges = newChallenges(c, rng);
+  c.market = generateMarket(c, rng);
+  const star = [...me.squad].sort((a, b) => b.ovr - a.ovr)[0];
+  if (star) maybeIncomingOffer(c, rng, true, star.id, rng.float(1.1, 1.4));
+  ensureLineup(c);
+  addNews(c, 'junta', {
+    title: `Temporada ${c.year}/${String((c.year + 1) % 100).padStart(2, '0')}: la junta fija el objetivo`,
+    body: `Nuevo curso, nuevas exigencias. El consejo de ${me.name} pide a ${c.manager}: ${objectiveLabel(c.board.target).toLowerCase()}. Caja disponible: ${fmtMoney(c.balance)}. Confianza de la junta: ${Math.round(c.board.confidence)}/100.`,
+  }, 'neu', { kind: 'noticia', facts: { tema: 'mensaje de la junta al inicio de temporada', club: me.name, mister: c.manager, objetivo: objectiveLabel(c.board.target), caja: fmtMoney(c.balance), confianzaJunta: Math.round(c.board.confidence), temporadaAnterior: c.history.at(-1) && { posicion: c.history.at(-1)!.position, cumplido: c.history.at(-1)!.met } } });
+  c.seed = rng.state;
+  return c;
+}
