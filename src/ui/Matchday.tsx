@@ -146,6 +146,8 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
   const left = 3 - S.subs.length - subs.length;
   const hint = matchupHint(approach, O.approach);
   const oppChanged = O.approach !== O.openingApproach;
+  // Solo los amonestados que seguirán en el campo: ni expulsados ni ya marcados para salir
+  const booked = S.yellows.filter((id) => !S.sentOff.includes(id) && !subs.some((s) => s.out === id));
 
   return (
     <section className="halftime" aria-labelledby="ht-title">
@@ -207,7 +209,7 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
               <button type="button" className="btn btn-ghost btn-sm" disabled={!out || !inn} onClick={() => { setSubs([...subs, { out, in: inn }]); setOut(''); setInn(''); }}>Añadir</button>
             </div>
           )}
-          {S.yellows.length > 0 && <p className="muted small">Amonestados: {S.yellows.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
+          {booked.length > 0 && <p className="muted small">Amonestados: {booked.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
         </fieldset>
       </div>
 
