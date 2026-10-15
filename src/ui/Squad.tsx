@@ -6,6 +6,7 @@ import { fmtMoney, squadRoles, teamMorale } from '../game/common';
 import { quickSalePrice, quickSell, renewContract, renewalTerms, sellBlocker } from '../game/transfers';
 import { playerBond, renewBlocker, stanceOf } from '../game/promises';
 import { BondNote } from './Palabra';
+import { Cromo } from './art';
 import type { Act } from '../App';
 import type { Screen } from './Shell';
 import { Icon, Meter, Modal, Nat, Ovr, StatusIcons, Tag, FormValue } from './kit';
@@ -23,6 +24,7 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
   const club = userClub(career);
   const [sel, setSel] = useState<string | null>(null);
   const [sort, setSort] = useState<'pos' | 'ovr' | 'age' | 'value'>('pos');
+  const [view, setView] = useState<'tabla' | 'album'>('tabla');
   const roles = squadRoles(club.squad);
   const player = club.squad.find((p) => p.id === sel);
   const sorted = (list: Player[]) =>
@@ -42,6 +44,10 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
         <div><span>Valor de plantilla</span><b>{fmtMoney(totalValue)}</b></div>
         <div><span>Moral media</span><b>{teamMorale(club.squad)}</b></div>
         <div className="strip-actions">
+          <div className="seg view-seg" role="radiogroup" aria-label="Vista de la plantilla">
+            <button role="radio" aria-checked={view === 'tabla'} className={view === 'tabla' ? 'on' : ''} onClick={() => setView('tabla')}>Tabla</button>
+            <button role="radio" aria-checked={view === 'album'} className={view === 'album' ? 'on' : ''} onClick={() => setView('album')}>Álbum</button>
+          </div>
           <label className="select">
             <span>Ordenar</span>
             <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
@@ -55,6 +61,37 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
         </div>
       </div>
 
+      {view === 'album' ? (
+        <div className="album">
+          {groups.map((g) => (
+            <section key={g.label} className="album-page" aria-label={g.label}>
+              <h3 className="album-head">{g.label} <span>{g.list.length}</span></h3>
+              <ul className="album-grid">
+                {g.list.map((p) => (
+                  <li key={p.id}>
+                    <div className="album-slot" role="button" tabIndex={0} aria-label={`Ficha de ${p.name}`} onClick={() => setSel(p.id)}
+                      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSel(p.id); } }}>
+                      <Cromo p={p} club={club} note={
+                        <span className="album-foot">
+                          <span className="af-row">
+                            <Tag tone={ROLE_TONE[roles[p.id]] ?? 'neu'}>{roles[p.id]}</Tag>
+                            {career.lineup.includes(p.id) && <span className="xi-dot">XI</span>}
+                            {club.captainId === p.id && <span className="cap" title="Capitán">C</span>}
+                            <StatusIcons p={p} />
+                          </span>
+                          <span className="af-row"><span>Moral</span><Meter value={p.morale} tone="auto" compact /><b>{p.morale}</b></span>
+                          <span className="af-row"><span>Contrato</span><b className={p.contract <= 1 ? 'neg' : ''}>{p.contract} {p.contract === 1 ? 'año' : 'años'}</b></span>
+                          <BondNote career={career} playerId={p.id} />
+                        </span>
+                      } />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      ) : (
       <div className="panel table-wrap">
         <table className="tbl squad-tbl">
           <thead>
@@ -93,6 +130,7 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
           ))}
         </table>
       </div>
+      )}
       {player && <PlayerSheet career={career} p={player} role={roles[player.id]} onClose={() => setSel(null)} act={(op) => { const r = act(op); if (r.ok && !userClub(r.career).squad.some((x) => x.id === player.id)) setSel(null); return r; }} />}
     </div>
   );

@@ -10,6 +10,7 @@ import type { Career } from '../game/types';
 import { PerkShop } from './Achievements';
 import { ImportButton } from './Recovery';
 import { Crest, Icon } from './kit';
+import { Portrait, Shirt, kitOf } from './art';
 
 const dailySeed = () => {
   const d = new Date().toISOString().slice(0, 10);
@@ -51,31 +52,39 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
 
         <section className="ob-step">
           <h2><span>02</span> Elige tu club</h2>
-          <div className="club-pick">
+          <div className="dossiers">
             {PLAYABLE.map((c) => {
               const p = c.playable!;
               const on = clubId === c.id;
               return (
-                <button type="button" key={c.id} className={`club-card ${on ? 'on' : ''}`} onClick={() => setClubId(c.id)} aria-pressed={on} style={{ ['--club-a' as string]: c.colors[0], ['--club-b' as string]: c.colors[1] }}>
-                  <div className="cc-stripe" aria-hidden="true" />
-                  <div className="cc-head">
-                    <Crest club={c} size={64} />
+                <article key={c.id} className={`dossier ${on ? 'on' : ''}`} onClick={() => setClubId(c.id)} style={{ ['--club-a' as string]: c.colors[0], ['--club-b' as string]: c.colors[1] }}>
+                  <span className="dossier-tab">Dossier de prensa · {c.short}</span>
+                  <span className={`cc-diff cc-${p.tier}`}>{{ grande: 'Presión máxima', medio: 'Equilibrio', modesto: 'Supervivencia' }[p.tier]}</span>
+                  <div className="dossier-head">
+                    <Crest club={c} size={92} />
                     <div>
                       <span className="kicker">{p.tagline}</span>
                       <h3>{c.name}</h3>
-                      <span className="muted small">{c.city} · {c.stadium} · desde {c.founded}</span>
+                      <span className="small muted">{c.city} · {c.stadium} · desde {c.founded}</span>
                     </div>
                   </div>
-                  <p className="cc-story">{p.story}</p>
+                  <div className="dossier-gallery">
+                    <figure><span className="dossier-kit"><Shirt club={c} size={58} /></span><figcaption>Equipación</figcaption></figure>
+                    <figure><span className="nego-art"><Portrait seed={`${c.id}:presidente`} role="presidente" kit={kitOf(c)} size={64} label={`Presidente del ${c.name}`} /></span><figcaption>El presidente</figcaption></figure>
+                    <div className="dossier-demand"><span className="label">La junta exige</span><b>{objectiveLabel(p.objective)}</b></div>
+                  </div>
+                  <p className="dossier-story">{p.story}</p>
                   {CLUB_TRAIT[c.id] && <p className="club-trait small">{CLUB_TRAIT[c.id]}</p>}
                   <dl className="cc-stats">
                     <div><dt>Nivel</dt><dd>{c.base}</dd></div>
                     <div><dt>Presupuesto</dt><dd>{fmtMoney(p.budget * DIFFICULTY[difficulty].budget)}</dd></div>
-                    <div><dt>Objetivo</dt><dd>{objectiveLabel(p.objective)}</dd></div>
                     <div><dt>Finanzas</dt><dd>{p.financesLabel}</dd></div>
                   </dl>
-                  <span className={`cc-diff cc-${p.tier}`}>{{ grande: 'Presión máxima', medio: 'Equilibrio', modesto: 'Supervivencia' }[p.tier]}</span>
-                </button>
+                  <button type="button" className={`btn ${on ? 'btn-primary' : 'btn-ghost'} dossier-pick`} aria-pressed={on} onClick={(e) => { e.stopPropagation(); setClubId(c.id); }}>
+                    {on ? <><Icon name="check" size={15} /> Club elegido</> : <>Elegir {c.name}</>}
+                  </button>
+                  {on && <span className="dossier-stamp" aria-hidden="true">Elegido</span>}
+                </article>
               );
             })}
           </div>

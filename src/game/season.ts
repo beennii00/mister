@@ -99,6 +99,11 @@ export function finishSeason(c: Career, rng: Rng) {
   }
 }
 
+/** Probabilidad de retirarse al empezar la temporada con esta edad (ya cumplida). */
+export const retireChance = (age: number) => (age >= 34 ? Math.min(1, (age - 33) * 0.25) : 0);
+/** Canteranos que suben del filial cada verano. */
+export const YOUTH_PER_SEASON = 2;
+
 export const expiringPlayers = (c: Career) => userClub(c).squad.filter((p) => p.contract <= 1);
 
 const NEEDS: Record<Position, number> = { POR: 2, DFC: 4, LAT: 3, MCD: 2, MC: 3, MCO: 1, EXT: 3, DC: 3 };
@@ -196,7 +201,7 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
       p.form = 6.5;
       p.fitness = 100;
       delete p.out;
-      if (p.age >= 34 && rng.chance((p.age - 33) * 0.25)) leaving.set(p, 'retiro');
+      if (p.age >= 34 && rng.chance(retireChance(p.age))) leaving.set(p, 'retiro');
     }
     cl.squad = cl.squad.filter((p) => !leaving.has(p));
     if (isUser) {
@@ -232,7 +237,7 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
   const me = userClub(c);
   const ref = squadRef(me.squad);
   const academyBonus = (c.perks.includes('cantera') ? 6 : 0) + (c.clubId === 'puertoclaro' ? 4 : 0);
-  const youth = [0, 1].map(() => {
+  const youth = Array.from({ length: YOUTH_PER_SEASON }, () => {
     const ovr = Math.max(45, ref - rng.int(12, 18));
     const p = makePlayer(rng, { pos: rng.pick(['DFC', 'LAT', 'MC', 'MCO', 'EXT', 'DC', 'POR', 'MCD'] as Position[]), age: rng.int(16, 17), ovr, pot: Math.min(92, ovr + rng.int(10, 28) + academyBonus), academy: true, nat: 'ESP' });
     p.contract = 3;

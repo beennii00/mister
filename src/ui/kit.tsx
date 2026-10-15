@@ -100,12 +100,13 @@ export function StatusIcons({ p }: { p: Player }) {
 }
 
 const FIT_LABEL = { natural: 'Natural', adaptable: 'Adaptable', fuera: 'Fuera de puesto' };
+const FIT_SHORT = { natural: 'Nat', adaptable: 'Adapt', fuera: 'Fuera' };
 /** NATURAL · ADAPTABLE −n · FUERA DE PUESTO −n, con la penalización real. */
-export function FitTag({ pos, slot }: { pos: Position; slot: Position }) {
+export function FitTag({ pos, slot, compact }: { pos: Position; slot: Position; compact?: boolean }) {
   const { fit, penalty } = positionFit(pos, slot);
   return (
     <span className={`fit fit-${fit}`} title={penalty ? `Juega de ${pos}: en ${slot} rinde ${penalty} puntos menos` : `${slot} es su puesto natural`}>
-      {FIT_LABEL[fit]}{penalty ? ` −${penalty}` : ''}
+      {(compact ? FIT_SHORT : FIT_LABEL)[fit]}{penalty ? ` −${penalty}` : ''}
     </span>
   );
 }

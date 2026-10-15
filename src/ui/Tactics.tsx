@@ -4,8 +4,13 @@ import { POSITION_LABEL } from '../game/data';
 import { club as clubOf, nextFixture, userClub } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, positionFit, teamIndex } from '../game/team';
 import { ensureLineup } from '../game/common';
+import { activePromises, countdown } from '../game/promises';
 import { Compare, idxFor } from './Dashboard';
-import { FitTag, Icon, Meter, Nat, Ovr, StatusIcons } from './kit';
+import { dangerMan, matchupHint } from './Matchday';
+import { PlayerFace } from './art';
+import { Crest, FitTag, Icon, Meter, Nat, Ovr, StatusIcons } from './kit';
+
+const fitnessTone = (v: number) => (v < 65 ? 'red' : v < 80 ? 'amber' : 'ok');
 
 export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: Career) => void) => void }) {
   const club = userClub(career);
@@ -16,6 +21,12 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
   const fx = nextFixture(career);
   const opp = fx ? clubOf(career, fx.home === career.clubId ? fx.away : fx.home) : null;
   const oppIdx = opp ? idxFor(career, opp) : null;
+  const danger = opp ? dangerMan(opp) : undefined;
+  const hint = opp ? matchupHint(club.approach, opp.style) : null;
+  // Promesas de minutos en curso: que no se te olvide alinearlos
+  const vows = activePromises(career).filter((p) => p.kind === 'playing_time');
+  const promised = new Set(vows.map((p) => p.targetId));
+  const forgotten = vows.filter((p) => !career.lineup.includes(p.targetId));
 
   const update = mutate;
 
@@ -48,14 +59,15 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
   const score = (p: Player) => (slotPos ? effRating(p, slotPos) : p.ovr);
   const benchAll = club.squad.filter((p) => !career.lineup.includes(p.id));
   const bench = benchAll.filter((p) => !p.out).sort((a, b) =>
-    (slotPos ? FIT_ORDER[positionFit(a.pos, slotPos).fit] - FIT_ORDER[positionFit(b.pos, slotPos).fit] : 0) || score(b) - score(a));
+    (slotPos ? FIT_ORDER[positionFit(a.pos, slotPos).fit] - FIT_ORDER[positionFit(b.pos, slotPos).fit] : 0) || Number(promised.has(b.id)) - Number(promised.has(a.id)) || score(b) - score(a));
   const unavailable = benchAll.filter((p) => p.out);
   const swaps = slot === null ? [] : xi.map((p, j) => ({ p, j })).filter((x): x is { p: Player; j: number } => !!x.p && x.j !== slot).sort((a, b) => score(b.p) - score(a.p));
   const occupant = slot === null ? null : xi[slot];
 
   return (
     <div className="tactics">
-      <section className="panel tac-controls">
+      <section className="folder" aria-labelledby="folder-title">
+        <span className="folder-tab" id="folder-title">Cuerpo técnico · Carpeta táctica</span>
         <div className="tac-block">
           <span className="label">Formación</span>
           <div className="seg" role="radiogroup" aria-label="Formación">
@@ -63,7 +75,7 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
               <button key={f} role="radio" aria-checked={club.formation === f} className={club.formation === f ? 'on' : ''} onClick={() => setFormation(f)}>{f}</button>
             ))}
           </div>
-          <p className="muted small">{FORMATION_DESC[club.formation]}</p>
+          <p className="folder-note">{FORMATION_DESC[club.formation]}</p>
         </div>
         <div className="tac-block">
           <span className="label">Planteamiento</span>
@@ -76,29 +88,54 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
             ))}
           </div>
         </div>
+        {opp && hint && (
+          <div className="folder-rival">
+            <span className="label">Próximo rival · J{fx!.md}</span>
+            <div className="folder-rival-head">
+              <Crest club={opp} size={40} />
+              <span><b>{opp.name}</b><small>Suele jugar {APPROACHES[opp.style].label.toLowerCase()} · {opp.formation}</small></span>
+            </div>
+            <p className={`scout-hint ${hint.tone}`}>Tu plan ({APPROACHES[club.approach].label.toLowerCase()}): {hint.text}.</p>
+            {danger && <p className="small">Peligro: <b>{danger.name}</b> ({danger.pos}, {danger.ovr})</p>}
+          </div>
+        )}
       </section>
 
       <section className="pitch-wrap">
+        {forgotten.length > 0 && (
+          <div className="vow-alert" role="status">
+            {forgotten.map((v) => <p key={v.id}><span aria-hidden="true">✎</span> {countdown(career, v)}. <b>No está en el once.</b></p>)}
+          </div>
+        )}
         <div className="pitch" role="group" aria-label="Alineación">
           <div className="pitch-lines" aria-hidden="true">
             <i className="pl-half" /><i className="pl-circle" /><i className="pl-box pl-box-top" /><i className="pl-box pl-box-bot" /><i className="pl-small pl-small-top" /><i className="pl-small pl-small-bot" />
           </div>
           {slots.map((s, i) => {
             const p = xi[i];
-            const pen = p ? posPenalty(p.pos, s.pos) : 0;
             const eff = p ? effRating(p, s.pos) : 0;
+            const fit = p ? positionFit(p.pos, s.pos) : null;
+            const vow = p && promised.has(p.id);
+            const label = p
+              ? `${s.pos}: ${p.name}, ${fit!.fit === 'natural' ? 'en su puesto' : `${fit!.fit === 'adaptable' ? 'adaptado' : 'fuera de puesto'} (−${fit!.penalty})`}, rinde ${Math.round(eff)}, físico ${p.fitness}%, forma ${p.form.toFixed(1)}${vow ? ', tiene una promesa de minutos' : ''}`
+              : `${s.pos}: vacío`;
             return (
-              <button
-                key={i}
-                className={`token ${slot === i ? 'sel' : ''} ${pen ? 'warn' : ''} ${p?.out ? 'out' : ''}`}
-                style={{ left: `${s.x}%`, top: `${95 - s.y * 0.9}%` }}
-                onClick={() => setSlot(slot === i ? null : i)}
-                aria-label={`${s.pos}: ${p?.name ?? 'vacío'}`}
-              >
-                <span className="token-shirt">{p?.number ?? '?'}</span>
+              <button key={i} className={`token ${slot === i ? 'sel' : ''} ${p?.out ? 'out' : ''}`} style={{ left: `${s.x}%`, top: `${95 - s.y * 0.9}%` }}
+                onClick={() => setSlot(slot === i ? null : i)} aria-pressed={slot === i} aria-label={label} title={label}>
+                <span className="tk-face">
+                  {p ? <PlayerFace p={p} club={club} size={34} /> : <span className="tk-empty" />}
+                  <b className="tk-num">{p?.number ?? '?'}</b>
+                  {vow && <i className="tk-vow" aria-hidden="true">✎</i>}
+                  {p?.out && <i className="tk-out" aria-hidden="true">✚</i>}
+                </span>
                 <span className="token-name">{p ? p.name.split(' ').slice(-1)[0] : 'Vacío'}</span>
-                <span className="token-meta">{s.pos} · <b>{Math.round(eff)}</b></span>
-                {p && p.fitness < 75 && <span className="token-tired" title={`Físico ${p.fitness}%`} />}
+                {p && fit && (
+                  <span className="tk-meta">
+                    <FitTag pos={p.pos} slot={s.pos} compact />
+                    <b>{Math.round(eff)}</b>
+                  </span>
+                )}
+                {p && <span className={`tk-bar tk-${fitnessTone(p.fitness)}`} aria-hidden="true"><i style={{ width: `${p.fitness}%` }} /></span>}
               </button>
             );
           })}
@@ -134,7 +171,7 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
               <li key={p.id}>
                 <button disabled={!slotPos} onClick={() => assign(p.id)}>
                   <span className="pos-chip">{p.pos}</span>
-                  <span className="cand-name">{p.name}<small>{slotPos ? <FitTag pos={p.pos} slot={slotPos} /> : <Nat code={p.nat} />} media {p.ovr} · {p.age} años · físico {p.fitness}%</small></span>
+                  <span className="cand-name">{p.name}{promised.has(p.id) && <span className="cand-vow" title="Le prometiste minutos"> ✎ promesa</span>}<small>{slotPos ? <FitTag pos={p.pos} slot={slotPos} /> : <Nat code={p.nat} />} media {p.ovr} · {p.age} años · físico {p.fitness}%</small></span>
                   <span className="cand-eff"><Ovr value={score(p)} size="sm" label={slotPos ? `Rendimiento en ${slotPos}` : 'Media'} /></span>
                 </button>
               </li>

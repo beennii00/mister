@@ -179,7 +179,7 @@ function ChalkBoard({ formation, club, players, planned, booked, injured, select
               {injured.has(id) && !sub && <i className="ch-inj" aria-hidden="true">✚</i>}
               {sub && <i className="ch-arrow" aria-hidden="true">↑</i>}
             </span>
-            <span className="ct-name">{shown.name.split(' ').slice(-1)[0]}</span>
+            <span className="chk-name">{shown.name.split(' ').slice(-1)[0]}</span>
             {!sub && <Energy now={p.fitness} end={end} />}
           </button>
         );
