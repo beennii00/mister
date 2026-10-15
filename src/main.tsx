@@ -14,6 +14,7 @@ import '@fontsource/archivo/latin-600.css';
 import '@fontsource/archivo/latin-700.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
 import './styles.css';
+import './scoreboard.css';
 import App from './App';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 
