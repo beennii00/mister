@@ -86,7 +86,7 @@ Achievements and legacy points persist across careers.
 
 ## Visual identity («Cromo y Portada»)
 
-- Management screens are printed on paper (`#EFE8D8`) with ink rules; only the match screen switches to the night stadium palette.
+- «Edición nocturna»: the whole interface lives on the night stadium palette (`#131A16` background, `#19231E`/`#1E2923` surfaces) with warm cream ink (`#EFE8D8`) and stone (`#A39E93`) for secondary text, all AA. Printed objects (stickers, NPC portraits, stamps, the TV score) keep paper and ink; `.cromo`/`.npc` restore that palette locally. Crests get a one-pixel cream outline so they read on dark.
 - Fonts (Google Fonts, self-hosted through `@fontsource`, Latin subset): Big Shoulders Display for headlines, scores and shirt numbers, Newsreader for reports and quotes, Archivo for the UI, JetBrains Mono for figures and the clock. Nothing is fetched from third parties at runtime.
 - Every portrait, crest and kit comes from a seed (player ID, club ID, or club + role for NPCs), so a reload never changes a face. The broadcast pitch is also derived from the match itself: ball and team blocks are a pure function of the events.
 - Animations respect `prefers-reduced-motion`.

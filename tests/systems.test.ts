@@ -184,6 +184,9 @@ describe('eventos', () => {
         if (r.blocked) continue;
         expect(r.career.events.some((e) => e.id === ev.id)).toBe(false);
         expect(r.outcome.length).toBeGreaterThan(5);
+        // Titular de periódico propio, no «título: infinitivo del botón»
+        expect(r.career.news[0].title, `${id}/${ch.id}`).not.toBe(ev.title);
+        expect(r.career.news[0].title.toLowerCase()).not.toContain(ch.label.toLowerCase());
         expect(fingerprint(r.career), `${id}/${ch.id} no cambia nada`).not.toBe(fingerprint(before));
       }
     });

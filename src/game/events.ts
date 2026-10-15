@@ -18,6 +18,8 @@ interface EventDef {
   weight(c: Career): number;
   create(c: Career, rng: Rng): Draft | null;
   resolve(c: Career, ev: GameEvent, choice: string, rng: Rng): string;
+  /** Titular de la Gaceta para cada opción, en voz de periódico (se calcula antes de resolver: el jugador puede irse). */
+  headlines(c: Career, ev: GameEvent, who: string): Record<string, string>;
   /** Condición que se evalúa en vivo (al mostrar y al resolver), no solo al crear el evento. */
   check?(c: Career, ev: GameEvent, choice: string): string | null;
 }
@@ -41,6 +43,7 @@ const OBJ_STEPS = [1, 3, 4, 6, 8];
 const DEFS: EventDef[] = [
   {
     id: 'oferta_estrella', news: 'mercado', cooldown: 99, // una vez por temporada
+    headlines: (_c, ev, who) => ({ aceptar: `${who} se marcha al ${ev.data.buyer}`, rechazar: `El míster cierra la puerta al ${ev.data.buyer}: ${who} no se vende`, intocable: `«${who} no se vende»: el míster lo declara intocable`, blindar: `El club blinda a ${who} tras el interés del ${ev.data.buyer}` }),
     weight: (c) => (c.md >= 3 && c.md <= totalMatchdays(c) - 3 ? 1.1 : 0),
     create(c, rng) {
       const p = [...squad(c)].sort((a, b) => b.ovr - a.ovr)[0];
@@ -88,6 +91,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'canterano_minutos', news: 'cantera', cooldown: 6,
+    headlines: (_c, _ev, who) => ({ titular: `${who} se gana la titularidad`, plan: `${who} estrena un plan de trabajo a medida`, prometer: `El míster promete minutos a ${who}`, paciencia: `El míster pide paciencia a ${who}` }),
     weight: (c) => (youngCandidates(c).length && c.md >= 2 ? 1 : 0),
     create(c, rng) {
       const p = rng.weighted(youngCandidates(c), (x) => x.pot - x.ovr);
@@ -144,6 +148,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'capitan_queja', news: 'vestuario', cooldown: 6,
+    headlines: (_c, ev, who) => ({ publico: `El míster da la razón a ${who} en público`, privado: `${who} y el míster firman la paz a puerta cerrada`, refuerzo: `El míster promete a ${who} un refuerzo para la ${ev.data.line}`, autoridad: `El míster recuerda a ${who} quién manda` }),
     weight: (c) => (lastResults(c, 3).filter((r) => r === 'L').length >= 2 && findP(c, userClub(c).captainId) ? 1.6 : 0),
     create(c) {
       const cap = findP(c, userClub(c).captainId)!;
@@ -182,6 +187,9 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'junta_objetivo', news: 'junta', cooldown: 99,
+    headlines: (_c, ev) => (ev.data.mode === 'subir'
+      ? { aceptar: `El míster recoge el guante: ${objectiveLabel(Number(ev.data.nt)).toLowerCase()}`, rechazar: 'El míster frena a la junta y mantiene el objetivo' }
+      : { aceptar: 'La junta rebaja el objetivo y recorta el presupuesto', rechazar: 'El míster mantiene el objetivo pese a la mala racha' }),
     weight(c) {
       if (c.md < 7 || c.md > 12) return 0;
       const p = positionOf(c), t = c.board.target;
@@ -226,6 +234,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'presion_financiera', news: 'finanzas', cooldown: 8,
+    headlines: () => ({ pagar: 'El club salda el pago extraordinario con su caja', prestamo: 'El club pide un préstamo para tapar el agujero', recortes: 'Tijeretazo en el cuerpo técnico para cuadrar las cuentas' }),
     weight: (c) => (c.md >= 3 ? (c.balance < 2_000_000 ? 1.2 : 0.7) : 0),
     create(c, rng) {
       const cost = roundMoney(Math.max(400_000, finances(c).budget * rng.float(0.06, 0.12)));
@@ -260,6 +269,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'joven_explota', news: 'cantera', cooldown: 7,
+    headlines: (_c, _ev, who) => ({ renovar: `El club blinda a ${who} con un contrato largo`, escaparate: `La cotización de ${who} se dispara`, calma: `${who} sigue trabajando en silencio` }),
     weight: (c) => (squad(c).some((p) => p.age <= 21 && p.pot - p.ovr >= 5) ? 0.8 : 0),
     create(c, rng) {
       const p = rng.weighted(squad(c).filter((x) => x.age <= 21 && x.pot - x.ovr >= 5), (x) => x.pot - x.ovr);
@@ -289,6 +299,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'amistoso', news: 'cronica', cooldown: 9,
+    headlines: (c, ev) => { const r = club(c, String(ev.data.rival)).name; return { titulares: `Los titulares se miden al ${r} en un amistoso`, suplentes: `Los menos habituales tienen minutos ante el ${r}`, rechazar: `El míster declina el amistoso con el ${r}` }; },
     weight: (c) => (c.md >= 3 && c.md <= totalMatchdays(c) - 2 ? 0.6 : 0),
     create(c, rng) {
       const rival = rng.pick(c.clubs.filter((x) => x.id !== c.clubId));
@@ -341,6 +352,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'aficion_critica', news: 'prensa', cooldown: 6,
+    headlines: (_c, ev) => ({ ceder: `El míster escucha a la grada y apuesta por un estilo ${APPROACHES[ev.data.to as 'ofensivo'].label.toLowerCase()}`, defender: 'El míster defiende su plan ante la protesta', prometer: 'El míster promete a la grada una reacción inmediata', puertas: 'El equipo abre sus puertas a la afición' }),
     weight: (c) => (lastResults(c, 1)[0] === 'L' ? (c.stats.streak <= -2 ? 2 : 0.8) : 0),
     create(c) {
       const cl = userClub(c);
@@ -368,6 +380,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'rueda_prensa', news: 'prensa', cooldown: 4,
+    headlines: (c, ev) => { const r = club(c, String(ev.data.opp)).name; return { confiado: `«Vamos a ganar»: el míster sube la presión ante el ${r}`, prudente: `El míster elige la prudencia antes de medirse al ${r}`, provocar: `El míster lanza un dardo al ${r}`, prometer: 'El míster se compromete ante la junta: cuatro puntos en dos jornadas' }; },
     weight(c) {
       const f = nextFixture(c);
       if (!f) return 0;
@@ -409,6 +422,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'quiere_salir', news: 'vestuario', cooldown: 5,
+    headlines: (_c, _ev, who) => ({ minutos: `El míster promete protagonismo a ${who}`, vender: `El club abre la puerta a ${who}`, convencer: `${who} se queda tras recibir una mejora`, ignorar: `El club ignora la petición de ${who}` }),
     weight: (c) => (squad(c).some((p) => p.morale < 32 && p.personality !== 'leal') ? 1.5 : 0),
     create(c, rng) {
       const p = rng.pick(squad(c).filter((x) => x.morale < 32 && x.personality !== 'leal'));
@@ -437,6 +451,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'lesion_entreno', news: 'vestuario', cooldown: 6,
+    headlines: (_c, ev, who) => ({ tratamiento: `${who} acelera su vuelta con un tratamiento de choque`, paciencia: `${who} estará ${ev.data.matches} partidos de baja` }),
     weight: (c) => (c.md >= 2 ? 0.45 : 0),
     create(c, rng) {
       const options = c.lineup.map((id) => findP(c, id ?? undefined)).filter((p): p is Player => !!p && p.pos !== 'POR' && !p.out);
@@ -475,6 +490,7 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'patrocinador', news: 'finanzas', cooldown: 99,
+    headlines: (c) => ({ aceptar: 'El club firma un patrocinio con letra pequeña', naming: `${userClub(c).stadium} vende su nombre a un patrocinador`, rechazar: 'El club rechaza el patrocinio y apuesta por la estabilidad' }),
     weight: (c) => (c.md >= 2 && c.md <= 10 && !c.mods.sponsorClause ? 0.5 : 0),
     create(c) {
       const amount = roundMoney(finances(c).sponsor * 0.25);
@@ -552,12 +568,14 @@ export function resolveEvent(career: Career, eventId: string, choiceId: string):
   const def = DEFS.find((d) => d.id === ev.def)!;
   const choice = ev.choices.find((x) => x.id === choiceId)!;
   const rng = makeRng(c.seed);
+  const who = findP(c, ev.playerId)?.name;
+  const title = (ev.playerId && !who ? undefined : def.headlines(c, ev, who ?? '')[choiceId]) ?? ev.title;
   const outcome = def.resolve(c, ev, choiceId, rng);
   c.events = c.events.filter((e) => e.id !== eventId);
   c.narratives = c.narratives.filter((n) => n.targetId !== eventId);
   const tones = choice.effects.map((e) => e.tone);
   const tone = tones.filter((t) => t === 'pos').length >= tones.filter((t) => t === 'neg').length ? 'pos' : 'neg';
-  addNews(c, def.news, { title: `${ev.title}: ${choice.label.toLowerCase()}`, body: `${ev.body}\n\nDecisión del míster: ${choice.label}. ${outcome}` }, tone);
+  addNews(c, def.news, { title, body: `${ev.body}\n\nDecisión del míster: ${choice.label}. ${outcome}` }, tone);
   c.seed = rng.state;
   return { career: c, outcome };
 }

@@ -78,12 +78,15 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, child
               <span>Junta</span>
               <b className={career.board.confidence < 30 ? 'neg' : career.board.confidence > 65 ? 'pos' : ''}>{Math.round(career.board.confidence)}</b>
             </div>
-            <button className="btn btn-ghost btn-quick" onClick={onQuickSim} disabled={!fx || pending || halftime} title="Juega las jornadas seguidas y se detiene ante la próxima decisión, oferta o final de temporada">
-              <Icon name="bolt" size={14} /> Simular hasta decisión
-            </button>
-            <button className={`btn btn-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} disabled={!fx && !pending && !halftime}>
-              {halftime ? <><Icon name="play" size={14} /> Continuar partido</> : pending ? <><Icon name="alert" size={16} /> Decisión pendiente</> : <><Icon name="play" size={14} /> Jugar jornada</>}
-            </button>
+            {/* En Inicio manda el ticket de entrada: la cabecera no repite sus botones */}
+            {!(screen === 'inicio' && fx) && <>
+              <button className="btn btn-ghost btn-quick" onClick={onQuickSim} disabled={!fx || pending || halftime} title="Juega las jornadas seguidas y se detiene ante la próxima decisión, oferta o final de temporada">
+                <Icon name="bolt" size={14} /> Simular hasta decisión
+              </button>
+              <button className={`btn btn-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} disabled={!fx && !pending && !halftime}>
+                {halftime ? <><Icon name="play" size={14} /> Continuar partido</> : pending ? <><Icon name="alert" size={16} /> Decisión pendiente</> : <><Icon name="play" size={14} /> Jugar jornada</>}
+              </button>
+            </>}
           </div>
         </header>
         <div className="mobile-head">
