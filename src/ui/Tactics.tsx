@@ -2,10 +2,10 @@ import { useState } from 'react';
 import type { Approach, Career, Formation, Player } from '../game/types';
 import { POSITION_LABEL } from '../game/data';
 import { club as clubOf, nextFixture, userClub } from '../game/league';
-import { APPROACHES, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, teamIndex } from '../game/team';
+import { APPROACHES, FIT_ORDER, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, positionFit, teamIndex } from '../game/team';
 import { ensureLineup } from '../game/common';
 import { Compare, idxFor } from './Dashboard';
-import { Icon, Meter, Nat, Ovr, StatusIcons } from './kit';
+import { FitTag, Icon, Meter, Nat, Ovr, StatusIcons } from './kit';
 
 export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: Career) => void) => void }) {
   const club = userClub(career);
@@ -42,9 +42,16 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
 
   const best = () => update((c) => { c.lineup = autoLineup(userClub(c).squad, userClub(c).formation); });
 
-  const candidates = slot === null
-    ? club.squad.filter((p) => !career.lineup.includes(p.id)).sort((a, b) => b.ovr - a.ovr)
-    : [...club.squad].sort((a, b) => effRating(b, slots[slot].pos) - effRating(a, slots[slot].pos));
+  // Candidatos: primero el banquillo disponible, por idoneidad para el puesto; los no disponibles, abajo y bloqueados;
+  // los titulares solo aparecen en una sección aparte para intercambiar posiciones.
+  const slotPos = slot === null ? null : slots[slot].pos;
+  const score = (p: Player) => (slotPos ? effRating(p, slotPos) : p.ovr);
+  const benchAll = club.squad.filter((p) => !career.lineup.includes(p.id));
+  const bench = benchAll.filter((p) => !p.out).sort((a, b) =>
+    (slotPos ? FIT_ORDER[positionFit(a.pos, slotPos).fit] - FIT_ORDER[positionFit(b.pos, slotPos).fit] : 0) || score(b) - score(a));
+  const unavailable = benchAll.filter((p) => p.out);
+  const swaps = slot === null ? [] : xi.map((p, j) => ({ p, j })).filter((x): x is { p: Player; j: number } => !!x.p && x.j !== slot).sort((a, b) => score(b.p) - score(a.p));
+  const occupant = slot === null ? null : xi[slot];
 
   return (
     <div className="tactics">
@@ -118,23 +125,53 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
           <button className="btn btn-ghost btn-block" onClick={best}><Icon name="bolt" size={15} /> Mejor once automático</button>
         </div>
         <div className="cand">
-          <span className="label">{slot === null ? 'Banquillo' : `Candidatos · ${slots[slot].pos}`}</span>
-          <ul>
-            {candidates.map((p) => {
-              const target = slot === null ? p.pos : slots[slot].pos;
-              const pen = posPenalty(p.pos, target);
-              const inXi = career.lineup.includes(p.id);
-              return (
-                <li key={p.id}>
-                  <button disabled={slot === null || !!p.out} onClick={() => assign(p.id)} className={inXi ? 'in-xi' : ''}>
-                    <span className="pos-chip">{p.pos}</span>
-                    <span className="cand-name">{p.name} <StatusIcons p={p} /><small><Nat code={p.nat} /> {p.age} años · físico {p.fitness}%{inXi ? ' · en el once' : ''}</small></span>
-                    <span className="cand-eff">{slot !== null && <span className={pen ? 'neg small' : 'muted small'}>{pen ? `−${pen}` : ''}</span>}<Ovr value={slot === null ? p.ovr : effRating(p, target)} size="sm" /></span>
-                  </button>
-                </li>
-              );
-            })}
+          <span className="label">{slotPos ? `Suplentes para ${POSITION_LABEL[slotPos].toLowerCase()}` : 'Banquillo'}</span>
+          {slotPos && occupant && <p className="muted small">Sale <b>{occupant.name}</b> (rinde {Math.round(effRating(occupant, slotPos))} en {slotPos}).</p>}
+          {!slotPos && <p className="muted small">Toca una posición del campo para ver quién puede jugarla.</p>}
+          <ul aria-label="Suplentes disponibles">
+            {bench.length === 0 && <li className="muted small">No hay suplentes disponibles.</li>}
+            {bench.map((p) => (
+              <li key={p.id}>
+                <button disabled={!slotPos} onClick={() => assign(p.id)}>
+                  <span className="pos-chip">{p.pos}</span>
+                  <span className="cand-name">{p.name}<small>{slotPos ? <FitTag pos={p.pos} slot={slotPos} /> : <Nat code={p.nat} />} media {p.ovr} · {p.age} años · físico {p.fitness}%</small></span>
+                  <span className="cand-eff"><Ovr value={score(p)} size="sm" label={slotPos ? `Rendimiento en ${slotPos}` : 'Media'} /></span>
+                </button>
+              </li>
+            ))}
           </ul>
+          {unavailable.length > 0 && (
+            <>
+              <span className="label cand-sub">No disponibles</span>
+              <ul aria-label="Jugadores no disponibles">
+                {unavailable.map((p) => (
+                  <li key={p.id}>
+                    <button disabled className="is-off">
+                      <span className="pos-chip">{p.pos}</span>
+                      <span className="cand-name">{p.name} <StatusIcons p={p} /><small>{p.out?.kind === 'lesion' ? `Lesionado · ${p.out.matches} partido${p.out.matches === 1 ? '' : 's'}` : 'Sancionado'}</small></span>
+                      <span className="cand-eff"><Ovr value={p.ovr} size="sm" /></span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {slotPos && occupant && swaps.length > 0 && (
+            <details className="cand-swaps">
+              <summary>Intercambiar con otro titular en el campo</summary>
+              <ul aria-label="Titulares para intercambiar">
+                {swaps.map(({ p, j }) => (
+                  <li key={p.id}>
+                    <button onClick={() => assign(p.id)}>
+                      <span className="pos-chip">{slots[j].pos}</span>
+                      <span className="cand-name">{p.name}<small><FitTag pos={p.pos} slot={slotPos} /> {occupant.name} pasaría a {slots[j].pos} ({posPenalty(occupant.pos, slots[j].pos) ? `−${posPenalty(occupant.pos, slots[j].pos)}` : 'natural'})</small></span>
+                      <span className="cand-eff"><Ovr value={score(p)} size="sm" /></span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       </section>
     </div>

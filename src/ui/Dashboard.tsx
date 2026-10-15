@@ -5,7 +5,7 @@ import { APPROACHES, autoLineup, lineupPlayers, teamIndex, type TeamIndex } from
 import { fmtMoney, teamMorale, wageBill } from '../game/common';
 import { CHALLENGES } from '../game/progression';
 import type { Screen } from './Shell';
-import { AiBadge, Crest, FormChips, Icon, Meter, seasonLabel } from './kit';
+import { AiBadge, Crest, FormChips, Icon, Meter, PressSeal, seasonLabel, type AiState } from './kit';
 import { PlayerFace, Stadium } from './art';
 import { dangerMan, matchupHint } from './Matchday';
 import { PalabraBlock } from './Palabra';
@@ -46,7 +46,7 @@ function boardQuote(c: Career, club: string): { text: string; by: string } {
   return { text, by: `Presidencia del ${club}` };
 }
 
-export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void }) {
+export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Career; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; ai: AiState }) {
   const me = userClub(career);
   const tbl = table(career);
   const pos = positionOf(career);
@@ -95,6 +95,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
         <span className="pt-mast-side">Temporada {seasonLabel(career.year)} · Jornada {Math.min(career.md, total)} de {total}</span>
         <h2 className="pt-mast-name">Gaceta de {me.city}</h2>
         <span className="pt-mast-side pt-right">{LEAGUE_NAME} · Edición del míster {career.manager}</span>
+        <p className="pt-imprint"><PressSeal ai={ai} /></p>
       </header>
 
       <div className="pt-front">

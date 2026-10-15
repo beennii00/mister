@@ -2,11 +2,11 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Approach, Career, Club, ClubIdentity, HalftimeChange, LiveMatch, MatchEvent, MatchResult, Player } from '../game/types';
 import { LEAGUE_NAME } from '../game/data';
 import { club as clubOf, nextFixture, positionLabel, positionOf, table, userClub } from '../game/league';
-import { APPROACHES, FORMATIONS, MATCHUP, autoLineup, lineupPlayers } from '../game/team';
+import { APPROACHES, FIT_ORDER, FORMATIONS, MATCHUP, autoLineup, effRating, lineupPlayers, positionFit } from '../game/team';
 import { benchFor } from '../game/sim';
 import { matchFatigue, userSide } from '../game/career';
 import { Compare, idxFor } from './Dashboard';
-import { AiBadge, Crest, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
+import { AiBadge, Crest, FitTag, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
 import { Pitch, PlayerFace, Shirt, Stadium, ballAt, shapeOnPitch, type Side } from './art';
 
 const EV_ICON: Record<string, string> = { gol: 'ball', amarilla: 'card', roja: 'card', lesion: 'cross', parada: 'glove', palo: 'post', descanso: 'whistle', final: 'whistle' };
@@ -139,9 +139,23 @@ function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; on
   );
 }
 
-/** Pizarra del vestuario: tu once sobre el encerado, con el desgaste real de cada jugador. */
-function ChalkBoard({ formation, players, planned, booked, injured, onPick }: {
-  formation: Club['formation']; players: { id: string; p: Player; i: number }[]; planned: Map<string, Player>; booked: Set<string>; injured: Set<string>; onPick?: (id: string) => void;
+/** Barra de energía: lo que le queda ahora y, rayado, lo que perderá si juega hasta el 90'. */
+function Energy({ now, end }: { now: number; end: number }) {
+  const tone = now < 65 ? 'red' : now < 80 ? 'amber' : 'ok';
+  return (
+    <span className={`energy en-${tone}`} aria-hidden="true">
+      <i className="en-keep" style={{ width: `${end}%` }} />
+      <i className="en-loss" style={{ left: `${end}%`, width: `${Math.max(0, now - end)}%` }} />
+    </span>
+  );
+}
+
+type OnPitch = { id: string; p: Player; i: number };
+
+/** Pizarra del vestuario: el once sobre el encerado, con retrato, dorsal, energía y tarjetas. */
+function ChalkBoard({ formation, club, players, planned, booked, injured, selected, endFit, onPick }: {
+  formation: Club['formation']; club: Club; players: OnPitch[]; planned: Map<string, Player>; booked: Set<string>; injured: Set<string>;
+  selected: string; endFit: (p: Player) => number; onPick?: (id: string) => void;
 }) {
   const slots = FORMATIONS[formation];
   return (
@@ -150,14 +164,23 @@ function ChalkBoard({ formation, players, planned, booked, injured, onPick }: {
       {players.map(({ id, p, i }) => {
         const sub = planned.get(id);
         const shown = sub ?? p;
+        const end = endFit(p);
         const tone = sub ? 'in' : injured.has(id) || p.fitness < 65 ? 'red' : p.fitness < 80 ? 'amber' : 'ok';
-        const label = sub ? `Entra ${sub.name} por ${p.name}, ${slots[i].pos}` : `${p.name}, ${slots[i].pos}, físico ${p.fitness}%${booked.has(id) ? ', amonestado' : ''}${injured.has(id) ? ', lesionado' : ''}`;
+        const label = sub
+          ? `Entra ${sub.name} por ${p.name}, ${slots[i].pos}`
+          : `${p.name}, ${slots[i].pos}, energía ${p.fitness}%, acabaría en ${end}%${booked.has(id) ? ', amonestado' : ''}${injured.has(id) ? ', lesionado' : ''}`;
         return (
-          <button key={id} type="button" className={`chalk-token ch-${tone}`} style={{ left: `${slots[i].x}%`, top: `${100 - slots[i].y}%` }}
-            onClick={() => onPick?.(id)} disabled={!onPick || !!sub} aria-label={onPick && !sub ? `Sustituir a ${label}` : label} title={label}>
-            <b>{shown.number}{sub && <i className="ch-arrow" aria-hidden="true">↑</i>}</b>
-            <span>{shown.name.split(' ').slice(-1)[0]}</span>
-            {booked.has(id) && !sub && <i className="ch-card" aria-hidden="true" />}
+          <button key={id} type="button" className={`chalk-token ch-${tone} ${selected === id ? 'is-sel' : ''}`} style={{ left: `${slots[i].x}%`, top: `${100 - slots[i].y}%` }}
+            onClick={() => onPick?.(id)} disabled={!onPick || !!sub} aria-pressed={selected === id} aria-label={onPick && !sub ? `Cambiar a ${label}` : label} title={label}>
+            <span className="ct-face">
+              <PlayerFace p={shown} club={club} size={30} />
+              <b className="ct-num">{shown.number}</b>
+              {booked.has(id) && !sub && <i className="ch-card" aria-hidden="true" />}
+              {injured.has(id) && !sub && <i className="ch-inj" aria-hidden="true">✚</i>}
+              {sub && <i className="ch-arrow" aria-hidden="true">↑</i>}
+            </span>
+            <span className="ct-name">{shown.name.split(' ').slice(-1)[0]}</span>
+            {!sub && <Energy now={p.fitness} end={end} />}
           </button>
         );
       })}
@@ -176,13 +199,10 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
   const [talk, setTalk] = useState<'' | 'exigir' | 'calmar'>('');
   const [subs, setSubs] = useState<{ out: string; in: string }[]>([]);
   const [out, setOut] = useState('');
-  const [inn, setInn] = useState('');
   const slots = FORMATIONS[S.formation].map((x) => x.pos);
   const find = (id: string) => me.squad.find((p) => p.id === id);
   const name = (id: string) => find(id)?.name ?? '?';
-  const onPitch = S.lineup.map((id, i) => ({ id, i, p: find(id)! })).filter(({ id, p }) => p && !S.sentOff.includes(id));
-  const onField = onPitch.filter(({ id }) => !subs.some((s) => s.out === id));
-  const bench = benchFor(live, me, side).filter((p) => !subs.some((s) => s.in === p.id));
+  const onPitch: OnPitch[] = S.lineup.map((id, i) => ({ id, i, p: find(id)! })).filter(({ id, p }) => p && !S.sentOff.includes(id));
   const left = 3 - S.subs.length - subs.length;
   const hint = matchupHint(approach, O.approach);
   const oppChanged = O.approach !== O.openingApproach;
@@ -192,13 +212,29 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
 
   // Desgaste: la misma cuenta que aplica el motor al acabar el partido
   const apF = (APPROACHES[S.openingApproach].fatigue + APPROACHES[approach].fatigue) / 2;
-  const endFit = (p: Player, part: number) => Math.max(30, Math.round(p.fitness - matchFatigue(p, apF, part)));
+  const endFit = (p: Player) => Math.max(30, Math.round(p.fitness - matchFatigue(p, apF, 1)));
   const avgFit = (ids: string[]) => Math.round(ids.reduce((a, id) => a + (find(id)?.fitness ?? 0), 0) / Math.max(1, ids.length));
   const xiNow = onPitch.map((x) => x.id);
   const xiPlanned = xiNow.map((id) => subs.find((s) => s.out === id)?.in ?? id);
   const freshNow = avgFit(xiNow), freshPlanned = avgFit(xiPlanned);
 
-  const pick = (id: string) => { if (left > 0) setOut(id); };
+  // Banquillo: disponibles (sin los ya elegidos) y descartados con su motivo
+  const sel = onPitch.find((x) => x.id === out && !subs.some((s) => s.out === x.id));
+  const slot = sel ? slots[sel.i] : null;
+  const available = benchFor(live, me, side).filter((p) => !subs.some((s) => s.in === p.id)).sort((a, b) =>
+    slot ? FIT_ORDER[positionFit(a.pos, slot).fit] - FIT_ORDER[positionFit(b.pos, slot).fit] || effRating(b, slot) - effRating(a, slot) : b.ovr - a.ovr);
+  const onField = new Set(xiNow);
+  const subbedOut = new Set(S.subs.map((x) => x.out));
+  const discarded = me.squad
+    .filter((p) => !onField.has(p.id) && !available.some((x) => x.id === p.id) && !subs.some((s) => s.in === p.id))
+    .map((p) => ({ p, why: S.sentOff.includes(p.id) ? 'Expulsado' : subbedOut.has(p.id) ? 'Ya sustituido' : p.out?.kind === 'lesion' ? 'Lesionado' : p.out ? 'Sancionado' : 'No convocado' }));
+
+  const pick = (id: string) => setOut(out === id ? '' : id);
+  const addSub = (inId: string) => {
+    if (!sel || left <= 0) return;
+    setSubs([...subs, { out: sel.id, in: inId }]);
+    setOut('');
+  };
 
   return (
     <section className="halftime" aria-labelledby="ht-title">
@@ -214,86 +250,109 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
 
       <div className="ht-board">
         <div className="ht-chalk">
-          <ChalkBoard formation={S.formation} players={onPitch} planned={new Map(subs.map((s) => [s.out, find(s.in)!]))} booked={new Set(booked)} injured={injured} onPick={left > 0 ? pick : undefined} />
+          <ChalkBoard formation={S.formation} club={me} players={onPitch} planned={new Map(subs.map((s) => [s.out, find(s.in)!]))} booked={new Set(booked)}
+            injured={injured} selected={sel?.id ?? ''} endFit={endFit} onPick={left > 0 ? pick : undefined} />
           <p className="ht-legend small">
-            <span><i className="dot ch-ok" /> fresco</span><span><i className="dot ch-amber" /> tocado</span><span><i className="dot ch-red" /> fundido o lesionado</span><span><i className="dot ch-in" /> entra</span>
-            {left > 0 && <span>Toca un jugador para cambiarlo.</span>}
+            <span><i className="legend-bar" aria-hidden="true"><i className="en-keep" /><i className="en-loss" /></i> energía · rayado: lo que perderá hasta el 90'</span>
+            <span><i className="ch-card-mini" aria-hidden="true" /> amonestado</span>
           </p>
         </div>
 
-        <div className="ht-grid">
-          <fieldset>
-            <legend className="label">Planteamiento 2ª parte</legend>
-            <div className="seg">
-              {(Object.keys(APPROACHES) as Approach[]).map((a) => (
-                <button key={a} type="button" className={approach === a ? 'on' : ''} aria-pressed={approach === a} onClick={() => setApproach(a)}>{APPROACHES[a].label}</button>
-              ))}
-            </div>
-            <p className={`scout-hint ${hint.tone} small`}>{hint.text}.</p>
-          </fieldset>
-
-          <fieldset>
-            <legend className="label">Charla</legend>
-            <div className="ht-options">
-              {([['', 'Sin charla', 'Nada cambia.'], ['exigir', 'Exigir más', '+2 de nivel en la 2ª parte, pero más tarjetas.'], ['calmar', 'Tranquilizar', 'El rival genera un 8% menos y bajan las tarjetas.']] as const).map(([id, label, desc]) => (
-                <label key={id} className={`ht-option ${talk === id ? 'on' : ''}`}>
-                  <input type="radio" name="talk" checked={talk === id} onChange={() => setTalk(id)} />
-                  <span><b>{label}</b><small>{desc}</small></span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          <fieldset>
-            <legend className="label">Cambios ({Math.max(0, left)} disponibles)</legend>
-            {subs.map((s) => (
-              <div key={s.out} className="ht-sub">
-                <span><Icon name="arrowDown" size={12} className="neg" /> <b>{name(s.out)}</b> · <Icon name="arrowUp" size={12} className="pos" /> <b>{name(s.in)}</b></span>
-                <button type="button" className="link" onClick={() => setSubs(subs.filter((x) => x !== s))}>Quitar</button>
+        <div className="ht-bench" aria-live="polite">
+          {sel ? (
+            <div className="ht-selected">
+              <PlayerFace p={sel.p} club={me} size={48} />
+              <div>
+                <span className="label">Sale</span>
+                <b>{sel.p.name}</b>
+                <span className="small">{slots[sel.i]} · energía {sel.p.fitness}% → ~{endFit(sel.p)}% al 90'{booked.includes(sel.id) ? ' · amonestado' : ''}{injured.has(sel.id) ? ' · lesionado' : ''}</span>
               </div>
-            ))}
-            {left > 0 && (
-              <div className="ht-subform">
-                <select value={out} onChange={(e) => setOut(e.target.value)} aria-label="Jugador que sale">
-                  <option value="">Sale…</option>
-                  {onField.map(({ id, i, p }) => (
-                    <option key={id} value={id}>
-                      {slots[i]} · {p.name} · físico {p.fitness}%{S.yellows.includes(id) ? ' · amonestado' : ''}{!S.active[i] ? ' · lesionado' : ''}
-                    </option>
-                  ))}
-                </select>
-                <select value={inn} onChange={(e) => setInn(e.target.value)} aria-label="Jugador que entra">
-                  <option value="">Entra…</option>
-                  {bench.map((p) => <option key={p.id} value={p.id}>{p.pos} · {p.name} · {p.ovr} · físico {p.fitness}%</option>)}
-                </select>
-                <button type="button" className="btn btn-ghost btn-sm" disabled={!out || !inn} onClick={() => { setSubs([...subs, { out, in: inn }]); setOut(''); setInn(''); }}>Añadir</button>
-              </div>
-            )}
-            {booked.length > 0 && <p className="small ht-booked">Amonestados: {booked.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
-          </fieldset>
+              <button type="button" className="link" onClick={() => setOut('')}>Cancelar</button>
+            </div>
+          ) : (
+            <p className="ht-prompt">{left > 0 ? 'Toca a un jugador de la pizarra para ver quién puede sustituirle.' : 'Ya no quedan cambios.'}</p>
+          )}
+          <h3 className="label">{slot ? `Banquillo · para ${slot}` : 'Banquillo'}</h3>
+          <ul className="bench-list">
+            {available.length === 0 && <li className="small">No queda nadie disponible en el banquillo.</li>}
+            {available.map((p) => {
+              const fit = slot ? positionFit(p.pos, slot) : null;
+              const mine = slot ? Math.round(effRating(p, slot)) : p.ovr;
+              const theirs = sel && slot ? Math.round(effRating(sel.p, slot)) : 0;
+              const gain = mine - theirs;
+              return (
+                <li key={p.id}>
+                  <button type="button" className={`bench-card ${fit ? `bc-${fit.fit}` : ''}`} disabled={!sel || left <= 0} onClick={() => addSub(p.id)}
+                    aria-label={sel ? `Que entre ${p.name} por ${sel.p.name}` : p.name}>
+                    <PlayerFace p={p} club={me} size={34} />
+                    <span className="bc-id"><b>{p.number} · {p.name}</b><small>{p.pos} · media {p.ovr}</small></span>
+                    {slot && <FitTag pos={p.pos} slot={slot} />}
+                    <span className="bc-cmp">
+                      <span>Energía <b>{p.fitness}%</b>{sel && <> vs {sel.p.fitness}%</>}</span>
+                      {sel && <span>Rinde <b>{mine}</b> vs {theirs} <em className={gain > 0 ? 'pos' : gain < 0 ? 'neg' : ''}>{gain > 0 ? `+${gain}` : gain}</em></span>}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {discarded.length > 0 && (
+            <>
+              <h3 className="label">No disponibles</h3>
+              <ul className="bench-list">
+                {discarded.map(({ p, why }) => (
+                  <li key={p.id}>
+                    <span className="bench-card is-off">
+                      <PlayerFace p={p} club={me} size={28} />
+                      <span className="bc-id"><b>{p.name}</b><small>{p.pos} · {why}</small></span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       </div>
 
-      <div className="ht-fitness">
-        <div className="ht-fresh">
-          <span className="label">Frescura del once</span>
-          <b>{freshNow}{freshPlanned !== freshNow && <> → {freshPlanned}</>}</b>
-          <span className="small">Desde el 60' un once cansado pierde fuelle; {freshPlanned > freshNow ? 'tus cambios lo retrasan.' : 'los cambios de refresco lo retrasan.'}</span>
-        </div>
-        <table className="ht-wear">
-          <caption className="sr-only">Desgaste físico del once</caption>
-          <thead><tr><th>Puesto</th><th>Jugador</th><th>Físico</th><th className="num">Si juega los 90'</th></tr></thead>
-          <tbody>
-            {onField.map(({ id, i, p }) => (
-              <tr key={id}>
-                <td><span className="pos-chip">{slots[i]}</span></td>
-                <td>{p.name}{injured.has(id) && <span className="tag tag-neg">Lesionado</span>}</td>
-                <td><span className="wear"><i style={{ transform: `scaleX(${p.fitness / 100})` }} className={p.fitness < 65 ? 'w-red' : p.fitness < 80 ? 'w-amber' : 'w-ok'} /></span> {p.fitness}%</td>
-                <td className="num">~{endFit(p, 1)}%</td>
-              </tr>
+      <div className="ht-grid">
+        <fieldset>
+          <legend className="label">Planteamiento 2ª parte</legend>
+          <div className="seg">
+            {(Object.keys(APPROACHES) as Approach[]).map((a) => (
+              <button key={a} type="button" className={approach === a ? 'on' : ''} aria-pressed={approach === a} onClick={() => setApproach(a)}>{APPROACHES[a].label}</button>
             ))}
-          </tbody>
-        </table>
+          </div>
+          <p className={`scout-hint ${hint.tone} small`}>{hint.text}.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend className="label">Charla</legend>
+          <div className="ht-options">
+            {([['', 'Sin charla', 'Nada cambia.'], ['exigir', 'Exigir más', '+2 de nivel en la 2ª parte, pero más tarjetas.'], ['calmar', 'Tranquilizar', 'El rival genera un 8% menos y bajan las tarjetas.']] as const).map(([id, label, desc]) => (
+              <label key={id} className={`ht-option ${talk === id ? 'on' : ''}`}>
+                <input type="radio" name="talk" checked={talk === id} onChange={() => setTalk(id)} />
+                <span><b>{label}</b><small>{desc}</small></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend className="label">Cambios ({Math.max(0, left)} disponibles)</legend>
+          {subs.length === 0 && <p className="small">Sin cambios todavía.</p>}
+          {subs.map((s) => (
+            <div key={s.out} className="ht-sub">
+              <span><Icon name="arrowDown" size={12} className="neg" /> <b>{name(s.out)}</b> · <Icon name="arrowUp" size={12} className="pos" /> <b>{name(s.in)}</b></span>
+              <button type="button" className="link" onClick={() => setSubs(subs.filter((x) => x !== s))}>Quitar</button>
+            </div>
+          ))}
+          {booked.length > 0 && <p className="small ht-booked">Amonestados: {booked.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
+          <div className="ht-fresh">
+            <span className="label">Frescura del once</span>
+            <b>{freshNow}{freshPlanned !== freshNow && <> → {freshPlanned}</>}</b>
+            <span className="small">Desde el 60' un once cansado pierde fuelle; {freshPlanned > freshNow ? 'tus cambios lo retrasan.' : 'los cambios de refresco lo retrasan.'}</span>
+          </div>
+        </fieldset>
       </div>
 
       <div className="md-cta">

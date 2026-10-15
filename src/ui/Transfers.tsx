@@ -3,9 +3,10 @@ import type { Career, Position } from '../game/types';
 import { POSITION_LABEL, playerValue, roundMoney } from '../game/data';
 import { userClub } from '../game/league';
 import { fmtMoney, wageBill } from '../game/common';
-import { MAX_SQUAD, acceptOffer, buyPlayer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
+import { MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
 import type { Act } from '../App';
 import { PlayerSheet } from './Squad';
+import { Negotiation } from './Negotiation';
 import { Icon, Nat, Ovr, Tag } from './kit';
 
 type Tab = 'mercado' | 'ofertas' | 'vender' | 'movimientos';
@@ -14,6 +15,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
   const [tab, setTab] = useState<Tab>(career.offers.length ? 'ofertas' : 'mercado');
   const [filter, setFilter] = useState<Position | 'ALL'>('ALL');
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [deal, setDeal] = useState<string | null>(null); // mesa de negociación abierta
   const [view, setView] = useState<string | null>(null);
   const club = userClub(career);
   const market = career.market.filter((m) => filter === 'ALL' || m.pos === filter).sort((a, b) => b.ovr - a.ovr);
@@ -76,19 +78,12 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                     <div><dt>Precio</dt><dd><b>{fmtMoney(m.price)}</b></dd></div>
                     <div><dt>Salario pedido</dt><dd>{fmtMoney(m.wageDemand)}/año</dd></div>
                   </dl>
-                  {confirm === m.id ? (
-                    <div className="mcard-actions">
-                      <button className="btn btn-ghost" onClick={() => setConfirm(null)}>Cancelar</button>
-                      <button className="btn btn-primary" onClick={() => run((c) => buyPlayer(c, m.id))}>Confirmar {fmtMoney(m.price)}</button>
-                    </div>
-                  ) : (
-                    <div className="mcard-actions">
-                      <button className="btn btn-ghost" disabled={career.balance < haggle || !!m.hardened} onClick={() => run((c) => buyPlayer(c, m.id, true))} title={m.hardened ? 'El club vendedor ya no negocia: el precio subió un 20%.' : 'Rebaja del 15% con un 50% de éxito. Si fracasa, el precio sube un 20% y ya no admite rebajas.'}>
-                        {m.hardened ? 'Sin rebajas' : <>Negociar {fmtMoney(haggle)}</>}
-                      </button>
-                      <button className="btn btn-primary" disabled={!afford} onClick={() => setConfirm(m.id)}>{afford ? 'Fichar' : 'Sin fondos'}</button>
-                    </div>
-                  )}
+                  <div className="mcard-actions">
+                    <button className="btn btn-ghost" disabled={career.balance < haggle || !!m.hardened} onClick={() => setDeal(m.id)} title={m.hardened ? 'El club vendedor ya no negocia: el precio subió un 20%.' : 'Sentarse a negociar una rebaja del 15%.'}>
+                      {m.hardened ? 'Sin rebajas' : <>Negociar {fmtMoney(haggle)}</>}
+                    </button>
+                    <button className="btn btn-primary" disabled={!afford} onClick={() => setDeal(m.id)}>{afford ? 'Fichar' : 'Sin fondos'}</button>
+                  </div>
                 </article>
               );
             })}
@@ -175,6 +170,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
           </table>
         </div>
       )}
+      {deal && <Negotiation career={career} playerId={deal} act={act} onClose={() => setDeal(null)} />}
       {viewed && <PlayerSheet career={career} p={viewed} onClose={() => setView(null)} act={(op) => { const r = run(op); setView(null); return r; }} />}
       <p className="muted small foot-note"><Icon name="alert" size={12} /> Los salarios se pagan cada jornada: cada fichaje pesa en la caja durante toda la temporada.</p>
     </div>

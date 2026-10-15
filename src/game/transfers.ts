@@ -57,6 +57,15 @@ function withRng(career: Career, fn: (c: Career, rng: Rng) => { ok: boolean; msg
   return { career: r.ok || r.keep ? c : career, ok: r.ok, msg: r.msg };
 }
 
+/** Rebaja que se propone al regatear y probabilidad de que el vendedor la acepte (calibradas en la Fase 1). */
+export const HAGGLE_DISCOUNT = 0.15;
+export const HAGGLE_PENALTY = 1.2;
+export function haggleChance(target: Pick<MarketPlayer, 'age' | 'pot' | 'ovr'>): number {
+  return 0.5 + (target.age >= 30 ? 0.15 : 0) - (target.age <= 20 && target.pot - target.ovr >= 12 ? 0.15 : 0);
+}
+/** Años de contrato que firma un fichaje según su edad. */
+export const signingYears = (age: number) => (age <= 21 ? 5 : age >= 31 ? 2 : 4);
+
 export function buyPlayer(career: Career, marketId: string, haggle = false): TxResult {
   return withRng(career, (c, rng) => {
     const target = c.market.find((m) => m.id === marketId);
@@ -64,13 +73,12 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     const squad = userClub(c).squad;
     if (squad.length >= MAX_SQUAD) return { ok: false, msg: `Plantilla completa (máximo ${MAX_SQUAD}). Vende antes de fichar.` };
     if (haggle && target.hardened) return { ok: false, msg: `El ${target.fromClub} ya no admite rebajas por ${target.name}.` };
-    const price = haggle ? roundMoney(target.price * 0.85) : target.price;
+    const price = haggle ? roundMoney(target.price * (1 - HAGGLE_DISCOUNT)) : target.price;
     if (c.balance < price) return { ok: false, msg: `Presupuesto insuficiente: necesitas ${fmtMoney(price)} y tienes ${fmtMoney(c.balance)}.` };
     if (haggle) {
-      const chance = 0.5 + (target.age >= 30 ? 0.15 : 0) - (target.age <= 20 && target.pot - target.ovr >= 12 ? 0.15 : 0);
-      if (!rng.chance(chance)) {
+      if (!rng.chance(haggleChance(target))) {
         // Regatear tiene coste: el vendedor se ofende y sube el precio un 20%.
-        target.price = roundMoney(target.price * 1.2);
+        target.price = roundMoney(target.price * HAGGLE_PENALTY);
         target.hardened = true;
         return { ok: false, keep: true, msg: `Negociación rota: el ${target.fromClub} endurece su postura y ahora pide ${fmtMoney(target.price)} por ${target.name}.` };
       }
@@ -79,7 +87,7 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     const p: Player = {
       ...base,
       wage: wageDemand,
-      contract: base.age <= 21 ? 5 : base.age >= 31 ? 2 : 4,
+      contract: signingYears(base.age),
       morale: 78,
       boughtFor: price,
       signedSeason: c.season,

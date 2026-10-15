@@ -119,7 +119,7 @@ const BEARD: Record<Beard, number[][]> = {
 const BEARDS = Object.keys(BEARD) as Beard[];
 const BEARD_W = [9, 1.2, 1, 1.4, 1, 1.6];
 
-export type NpcRole = 'presidente' | 'periodista' | 'aficionado' | 'patrocinador' | 'medico' | 'director';
+export type NpcRole = 'presidente' | 'periodista' | 'aficionado' | 'patrocinador' | 'medico' | 'director' | 'agente';
 export interface Kit { primary: string; secondary: string; pattern: CrestPattern }
 
 /** Ropa de los no jugadores: [color principal, detalle, corbata o bufanda]. */
@@ -130,6 +130,7 @@ const OUTFIT: Record<NpcRole, [string, string, string | null]> = {
   patrocinador: ['#1d2b45', '#e8e4d8', null],
   medico: ['#eceae4', '#7ea6c6', null],
   director: ['#2f3a33', '#e8e4d8', '#c9a227'],
+  agente: ['#4a2f5c', '#f1ede2', '#d8432b'],
 };
 
 function kitPattern(g: Grid, pattern: CrestPattern, color: string, rows: [number, number], isBody: (x: number, y: number) => boolean) {
@@ -158,11 +159,11 @@ export function lookFor(seed: string, o: { age?: number; role?: NpcRole } = {}):
   const greyRoll = rng.next();
   const glassRoll = rng.next();
   const age = o.age ?? 30;
-  if (o.role === 'presidente' || o.role === 'patrocinador') {
+  if (o.role === 'presidente' || o.role === 'patrocinador' || o.role === 'agente') {
     if (['cresta', 'mono', 'largo', 'rizado'].includes(hair)) hair = 'raya';
   }
   if ((age >= 34 && greyRoll < 0.55) || (o.role === 'presidente' && greyRoll < 0.7)) hairColor = GREY;
-  const glassChance = o.role ? { periodista: 0.55, presidente: 0.4, patrocinador: 0.45, medico: 0.3, director: 0.3, aficionado: 0.12 }[o.role] : 0.03;
+  const glassChance = o.role ? { periodista: 0.55, presidente: 0.4, patrocinador: 0.45, medico: 0.3, director: 0.3, aficionado: 0.12, agente: 0.6 }[o.role] : 0.03;
   return { skin, hair, hairColor, beard, glasses: glassRoll < glassChance };
 }
 
@@ -299,6 +300,17 @@ export function crestGrid(club: Pick<ClubIdentity, 'id' | 'colors' | 'pattern'>)
 export const Crest = memo(function Crest({ club, size = 40, className }: { club: Pick<ClubIdentity, 'id' | 'colors' | 'pattern' | 'short'>; size?: number; className?: string }) {
   return <PixelArt grid={crestGrid(club)} width={size * (CW / CH)} label={`Escudo ${club.short}`} className={`crest ${className ?? ''}`} />;
 });
+
+/** Identidad visual de un club que no es de la liga (vendedores extranjeros): colores, patrón y escudo salen de su nombre. */
+const EXT_COLORS: [string, string][] = [['#1d4e89', '#f1f1ee'], ['#a3201f', '#f6f6f6'], ['#2b2a2e', '#c9a227'], ['#1f7a4a', '#f4f4f0'], ['#5a2a88', '#f2f2f2'], ['#e9a600', '#18181a'], ['#0c3c57', '#ffa62b'], ['#7d1424', '#e3c169']];
+const EXT_PATTERNS: CrestPattern[] = ['stripes', 'hoops', 'halves', 'sash', 'plain', 'quarters', 'cross', 'chevron'];
+export function identityFor(name: string, league: ClubIdentity[] = []): ClubIdentity {
+  const known = league.find((c) => c.name === name);
+  if (known) return known;
+  const h = hashSeed(name);
+  const initials = name.replace(/\(.*\)/g, '').split(/\s+/).filter((w) => /^\p{Lu}/u.test(w)).map((w) => w[0]).join('').slice(0, 3);
+  return { id: `ext-${h.toString(36)}`, name, short: initials || name.slice(0, 3).toUpperCase(), city: '', stadium: '', founded: 1900, colors: EXT_COLORS[h % EXT_COLORS.length], pattern: EXT_PATTERNS[(h >>> 4) % EXT_PATTERNS.length] };
+}
 
 // ——— Equipación (14×12) ———
 const SHIRT = [
@@ -441,7 +453,7 @@ export function Cromo({ p, club, role, className, note }: { p: Player; club: Clu
     <figure className={`cromo ${className ?? ''}`} style={{ ['--ca' as string]: club.colors[0], ['--cb' as string]: club.colors[1] }}>
       <div className="cromo-top">
         <Crest club={club} size={30} />
-        <span className="cromo-num">{p.number}</span>
+        <span className="cromo-num">{p.number || "–"}</span>
         <span className="cromo-ovr" title="Media">{p.ovr}</span>
       </div>
       <div className="cromo-art">

@@ -108,6 +108,31 @@ describe('guardado seguro', () => {
     expect(validateCareer(broken)).toMatch(/Promesa/);
   });
 
+  test('abandonar la carrera no la reabre al recargar (aunque quede un guardado del formato antiguo)', () => {
+    const c = playMatchday(fresh()).career;
+    storage.setItem('mister:career:v1', legacyV1(c)); // jugador que empezó con la primera versión del juego
+    // Primer arranque: se carga el formato antiguo y la app guarda ya en el nuevo
+    const first = loadCareer();
+    expect(first.status).toBe('ok');
+    if (first.status !== 'ok') return;
+    expect(writeCareer(first.career, first.rev).ok).toBe(true);
+    // El jugador abandona la carrera…
+    clearCareer();
+    // …y pulsa F5: el arranque vuelve a leer el almacenamiento y debe quedarse en la pantalla de inicio
+    expect(loadCareer().status).toBe('empty');
+    expect(loadCareer().status).toBe('empty'); // y en las siguientes recargas también
+    // Nada se ha perdido: la copia de seguridad recupera la carrera y el slot antiguo sigue intacto
+    expect(restoreBackup()?.id).toBe(c.id);
+    expect(storage.getItem('mister:career:v1')).not.toBeNull();
+  });
+
+  test('abandonar una carrera del formato nuevo tampoco la reabre', () => {
+    const c = fresh();
+    expect(writeCareer(c, readRev()).ok).toBe(true);
+    clearCareer();
+    expect(loadCareer().status).toBe('empty');
+  });
+
   test('migración sin versión o desconocida falla de forma explícita', () => {
     expect(() => migrate({})).toThrow(/versión/);
     expect(() => migrate({ version: 0 })).toThrow();

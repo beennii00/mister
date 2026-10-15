@@ -96,6 +96,14 @@ export function posPenalty(player: Position, slot: Position): number {
 
 export const isAvailable = (p: Player) => !p.out;
 
+export type Fit = 'natural' | 'adaptable' | 'fuera';
+/** Idoneidad para un puesto con la penalización real del motor: 0 natural, hasta 8 adaptable, más es fuera de puesto. */
+export function positionFit(pos: Position, slot: Position): { fit: Fit; penalty: number } {
+  const penalty = posPenalty(pos, slot);
+  return { fit: penalty === 0 ? 'natural' : penalty <= 8 ? 'adaptable' : 'fuera', penalty };
+}
+export const FIT_ORDER: Record<Fit, number> = { natural: 0, adaptable: 1, fuera: 2 };
+
 /** Rendimiento esperado de un jugador en un puesto: media, posición, forma, moral y físico. */
 export function effRating(p: Player, slot: Position): number {
   const form = (p.form - 6.5) * 1.2;

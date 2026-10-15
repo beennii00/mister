@@ -22,9 +22,8 @@ const TITLES: Record<Screen, string> = {
   liga: LEAGUE_NAME, noticias: 'Sala de prensa', logros: 'Logros y legado',
 };
 
-export function Shell({ career, screen, go, onPlay, onQuickSim, onNewCareer, ai, children }: {
-  career: Career; screen: Screen; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; onNewCareer: () => void;
-  ai: { ai: boolean; model: string | null } | null; children: ReactNode;
+export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, children }: {
+  career: Career; screen: Screen; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; onAbandon: () => void; children: ReactNode;
 }) {
   const club = userClub(career);
   const pos = positionLabel(career);
@@ -60,10 +59,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onNewCareer, ai,
               <span>{career.daily ? 'Reto diario · ' : ''}{{ facil: 'Fácil', normal: 'Normal', dificil: 'Difícil' }[career.difficulty]}</span>
             </div>
           </div>
-          <div className={`ai-status ${ai?.ai ? 'on' : ''}`} title={ai?.ai ? `Narrativa generada con ${ai.model}` : 'Sin clave de IA: narrador local'}>
-            <Icon name="spark" size={13} /> {ai === null ? 'Conectando…' : ai.ai ? 'Narrativa IA activa' : 'Narrador local'}
-          </div>
-          <button className="side-new" onClick={onNewCareer}><Icon name="logout" size={15} /> Nueva carrera</button>
+          <button className="side-new" onClick={onAbandon}><Icon name="logout" size={15} /> Abandonar carrera</button>
         </div>
       </aside>
 
@@ -96,7 +92,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onNewCareer, ai,
             <b>{club.name}</b>
             <span>{pos} · J{Math.min(career.md, totalMatchdays(career))} · {fmtMoney(career.balance)}</span>
           </div>
-          <button className="icon-btn" onClick={onNewCareer} aria-label="Nueva carrera"><Icon name="logout" size={18} /></button>
+          <button className="icon-btn" onClick={onAbandon} aria-label="Abandonar carrera" title="Abandonar carrera"><Icon name="logout" size={18} /></button>
         </div>
         <main className="content" key={screen}>{children}</main>
       </div>

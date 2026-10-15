@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
-import type { Player } from '../game/types';
+import { useEffect, useId, type ReactNode } from 'react';
+import type { Player, Position } from '../game/types';
+import { positionFit } from '../game/team';
 import { FLAGS } from '../game/data';
 
 // Los escudos son pixel art generado (art.tsx); se reexportan aquí para no tocar cada pantalla.
@@ -98,12 +99,48 @@ export function StatusIcons({ p }: { p: Player }) {
     : <span className="status st-sus" title={`Sancionado (${p.out.matches})`}><Icon name="card" size={11} />{p.out.matches}</span>;
 }
 
+const FIT_LABEL = { natural: 'Natural', adaptable: 'Adaptable', fuera: 'Fuera de puesto' };
+/** NATURAL · ADAPTABLE −n · FUERA DE PUESTO −n, con la penalización real. */
+export function FitTag({ pos, slot }: { pos: Position; slot: Position }) {
+  const { fit, penalty } = positionFit(pos, slot);
+  return (
+    <span className={`fit fit-${fit}`} title={penalty ? `Juega de ${pos}: en ${slot} rinde ${penalty} puntos menos` : `${slot} es su puesto natural`}>
+      {FIT_LABEL[fit]}{penalty ? ` −${penalty}` : ''}
+    </span>
+  );
+}
+
 export function Tag({ tone = 'neu', children }: { tone?: 'pos' | 'neg' | 'neu' | 'gold' | 'ai'; children: ReactNode }) {
   return <span className={`tag tag-${tone}`}>{children}</span>;
 }
 
 export function AiBadge({ ai }: { ai: boolean }) {
   return ai ? <span className="ai-badge" title="Texto generado por IA a partir de hechos del motor"><Icon name="spark" size={11} />IA</span> : null;
+}
+
+export type AiState = { ai: boolean; model: string | null } | null;
+
+/** Pie de imprenta de la Gaceta: quién la redacta. La explicación sale al pasar el ratón (title) o al tocar (popover nativo). */
+export function PressSeal({ ai }: { ai: AiState }) {
+  const id = useId();
+  const on = !!ai?.ai;
+  const label = ai === null ? 'Conectando con la redacción…' : on ? 'Teletipo IA conectado' : 'Imprenta de archivo · sin conexión IA';
+  const help = ai === null
+    ? 'Comprobando si hay una IA disponible para redactar la Gaceta.'
+    : on
+      ? `Crónicas, noticias y escenas las redacta Claude (${ai.model}) a partir de los hechos del juego. Antes de publicar se comprueban cifras y nombres; si algo no cuadra o la IA falla, la Gaceta tira de su archivo.`
+      : 'La Gaceta se escribe con las plantillas del propio juego: no hay ninguna IA conectada y todo funciona igual. Para que la redacte Claude, copia .env.example como .env, añade tu ANTHROPIC_API_KEY y reinicia el servidor (npm run dev).';
+  return (
+    <>
+      <button type="button" className={`press-seal ${on ? 'on' : ''}`} popoverTarget={id} title={help}>
+        <Icon name={on ? 'spark' : 'news'} size={12} /> {label}
+      </button>
+      <div id={id} popover="auto" className="press-pop">
+        <b>{label}</b>
+        <p>{help}</p>
+      </div>
+    </>
+  );
 }
 
 export function Modal({ children, onClose, wide, labelledBy }: { children: ReactNode; onClose?: () => void; wide?: boolean; labelledBy?: string }) {

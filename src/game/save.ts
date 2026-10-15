@@ -5,7 +5,8 @@ import type { Career, Meta } from './types';
 import { SCHEMA, migrate, validateCareer } from './migrations';
 
 const KEY = 'mister:career';            // sobre { format, schema, rev, savedAt, career }
-const LEGACY = 'mister:career:v1';      // formato antiguo (Career crudo). Se lee, nunca se escribe ni se borra.
+const LEGACY = 'mister:career:v1';      // formato antiguo (Career crudo). Nunca se escribe ni se borra; solo se lee
+                                        // mientras el formato nuevo no se haya usado (ver activeRaw).
 const REV = 'mister:career:rev';
 export const REV_KEY = REV;
 const BACKUP = 'mister:career:backup';
@@ -58,8 +59,14 @@ export function interpretSave(raw: string): Exclude<LoadResult, { status: 'empty
 
 export const readRev = () => Number(get(REV) ?? 0) || 0;
 
+/**
+ * Partida activa. El slot antiguo solo cuenta mientras no exista contador de revisión: en cuanto el juego
+ * ha guardado o se ha abandonado una carrera con el formato nuevo, ese slot es historia y no debe reabrirse.
+ */
+const activeRaw = (): string | null => get(KEY) ?? (get(REV) === null ? get(LEGACY) : null);
+
 export function loadCareer(): LoadResult {
-  const raw = get(KEY) ?? get(LEGACY);
+  const raw = activeRaw();
   if (!raw) return { status: 'empty' };
   const res = interpretSave(raw);
   if (res.status === 'corrupt' || res.status === 'future') {
@@ -90,7 +97,7 @@ export function clearCareer(): number {
 }
 
 export function backupCareer() {
-  const raw = get(KEY) ?? get(LEGACY);
+  const raw = activeRaw();
   if (raw) set(BACKUP, raw);
 }
 
@@ -104,7 +111,7 @@ export function restoreBackup(): Career | null {
 /** Texto descargable con la partida actual, o la copia en cuarentena si no se pudo cargar. */
 export function exportableSave(): string | null {
   const q = get(QUARANTINE);
-  const current = get(KEY) ?? get(LEGACY);
+  const current = activeRaw();
   if (current) return current;
   if (q) { try { return (JSON.parse(q) as { raw: string }).raw; } catch { return q; } }
   return null;

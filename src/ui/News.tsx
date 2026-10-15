@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import type { Career, NewsKind } from '../game/types';
 import { NEWS_LABEL } from './Dashboard';
-import { AiBadge, Tag, seasonLabel } from './kit';
+import { AiBadge, PressSeal, Tag, seasonLabel, type AiState } from './kit';
 
-export function News({ career }: { career: Career }) {
+export function News({ career, ai }: { career: Career; ai: AiState }) {
   const [kind, setKind] = useState<NewsKind | 'all'>('all');
   const [open, setOpen] = useState<string | null>(career.news[0]?.id ?? null);
   const kinds = [...new Set(career.news.map((n) => n.kind))];
@@ -14,6 +14,7 @@ export function News({ career }: { career: Career }) {
       <div className="masthead">
         <span className="masthead-name">El Área</span>
         <span className="muted small">Diario deportivo · Temporada {seasonLabel(career.year)} · Jornada {career.md - 1 || 'previa'}</span>
+        <PressSeal ai={ai} />
       </div>
       <div className="chips-row">
         <button className={`chip ${kind === 'all' ? 'on' : ''}`} onClick={() => setKind('all')}>Todo</button>

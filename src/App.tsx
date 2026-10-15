@@ -28,7 +28,7 @@ import { QuickSimSummary } from './ui/QuickSimSummary';
 export interface Toast { id: number; text: string; tone: 'pos' | 'neg' | 'neu' | 'gold' }
 export type Notify = (text: string, tone?: Toast['tone']) => void;
 /** Los componentes piden una operación; App la ejecuta sobre el estado más reciente. */
-export type Act = (op: (c: Career) => TxResult) => TxResult;
+export type Act = (op: (c: Career) => TxResult, opts?: { quiet?: boolean }) => TxResult;
 
 let toastSeq = 0;
 type Problem = Extract<LoadResult, { status: 'corrupt' | 'future' }>;
@@ -162,11 +162,11 @@ export default function App() {
     setLive(null);
   };
 
-  const act: Act = useCallback((op) => {
+  const act: Act = useCallback((op, opts) => {
     const cur = careerRef.current!;
     const r = op(cur);
     if (r.career !== cur) commit(r.career);
-    notify(r.msg, r.ok ? 'pos' : 'neg');
+    if (!opts?.quiet) notify(r.msg, r.ok ? 'pos' : 'neg'); // quiet: la propia escena anuncia el resultado
     return r;
   }, [commit, notify]);
 
@@ -243,16 +243,16 @@ export default function App() {
   else if (career.phase === 'season_end') base = <SeasonEnd career={career} onNext={(ids) => { update((c) => startNextSeason(c, ids)); setScreen('inicio'); notify('¡Arranca la nueva temporada!', 'pos'); }} />;
   else {
     const page = {
-      inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} />,
+      inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} ai={ai} />,
       plantilla: <Squad career={career} act={act} go={setScreen} />,
       tacticas: <Tactics career={career} mutate={mutate} />,
       fichajes: <Transfers career={career} act={act} />,
       liga: <League career={career} />,
-      noticias: <News career={career} />,
+      noticias: <News career={career} ai={ai} />,
       logros: <Achievements career={career} meta={meta} setMeta={setMeta} notify={notify} />,
     }[screen];
     base = (
-      <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onNewCareer={() => setConfirmNew(true)} ai={ai}>
+      <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onAbandon={() => setConfirmNew(true)}>
         {page}
       </Shell>
     );
@@ -279,13 +279,14 @@ export default function App() {
       {confirmNew && (
         <Modal onClose={() => setConfirmNew(false)} labelledBy="confirm-title">
           <div className="confirm">
-            <span className="kicker kicker-red"><Icon name="alert" size={14} /> Atención</span>
-            <h2 id="confirm-title">¿Empezar una carrera nueva?</h2>
-            <p>Tu partida actual con <b>{userClub(career).name}</b> (temporada {career.season}, {positionLabel(career)}) se cerrará. Guardaremos una copia de seguridad, pero solo puede haber una carrera activa.</p>
+            <span className="kicker kicker-red"><Icon name="alert" size={14} /> Abandonar carrera</span>
+            <h2 id="confirm-title">¿Dejar el banquillo de {userClub(career).name}?</h2>
+            <p>La carrera (temporada {career.season}, {positionLabel(career)}) deja de estar activa y vuelves a la pantalla de inicio. <b>Al recargar no se volverá a abrir.</b></p>
+            <p>Guardamos una copia de seguridad: podrás recuperarla desde la pantalla de inicio («Recuperar la carrera anterior») hasta que empieces otra, o descargarla ahora.</p>
             <div className="confirm-actions">
               <button className="btn btn-ghost" onClick={() => { const raw = exportableSave(); if (raw) downloadSave(raw); }}>Descargar copia</button>
-              <button className="btn btn-ghost" onClick={() => setConfirmNew(false)}>Seguir con mi carrera</button>
-              <button className="btn btn-danger" onClick={abandon}>Sí, empezar de cero</button>
+              <button className="btn btn-ghost" onClick={() => setConfirmNew(false)}>Seguir jugando</button>
+              <button className="btn btn-danger" onClick={abandon}>Abandonar carrera</button>
             </div>
           </div>
         </Modal>
