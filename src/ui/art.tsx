@@ -435,7 +435,7 @@ export function Pitch({ night, className, children, label }: { night?: boolean; 
 }
 
 // ——— Cromo coleccionable ———
-export function Cromo({ p, club, role, className }: { p: Player; club: ClubIdentity; role?: string; className?: string }) {
+export function Cromo({ p, club, role, className, note }: { p: Player; club: ClubIdentity; role?: string; className?: string; note?: ReactNode }) {
   const apps = p.season.apps;
   return (
     <figure className={`cromo ${className ?? ''}`} style={{ ['--ca' as string]: club.colors[0], ['--cb' as string]: club.colors[1] }}>
@@ -456,6 +456,7 @@ export function Cromo({ p, club, role, className }: { p: Player; club: ClubIdent
           <div><dt>Nota</dt><dd>{apps ? (p.season.ratingSum / apps).toFixed(1) : '–'}</dd></div>
           <div><dt>Pot.</dt><dd>{p.pot}</dd></div>
         </dl>
+        {note}
       </figcaption>
     </figure>
   );

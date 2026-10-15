@@ -4,6 +4,8 @@ import { PERSONALITIES, POSITION_LABEL, playerValue } from '../game/data';
 import { userClub } from '../game/league';
 import { fmtMoney, squadRoles, teamMorale } from '../game/common';
 import { quickSalePrice, quickSell, renewContract, renewalTerms, sellBlocker } from '../game/transfers';
+import { playerBond, renewBlocker, stanceOf } from '../game/promises';
+import { BondNote } from './Palabra';
 import type { Act } from '../App';
 import type { Screen } from './Shell';
 import { Icon, Meter, Modal, Nat, Ovr, StatusIcons, Tag, FormValue } from './kit';
@@ -103,7 +105,11 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
   const s = p.season;
   const avg = s.apps ? (s.ratingSum / s.apps).toFixed(2) : '—';
   const blocker = own ? sellBlocker(career, p.id) : null;
-  const terms = renewalTerms(p);
+  const stance = own ? stanceOf(career, p.id) : null;
+  const terms = renewalTerms(p, stance);
+  const noRenew = own ? renewBlocker(career, p) : null;
+  const vow = own ? playerBond(career, p.id).promise : undefined;
+  const breaksVow = vow?.kind === 'no_sell' || vow?.kind === 'playing_time';
   return (
     <Modal onClose={onClose} labelledBy="ps-name">
       <div className="psheet">
@@ -123,6 +129,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           <b>{pers.label}</b>
           <p>{pers.desc}</p>
         </div>
+        {own && <BondNote career={career} playerId={p.id} />}
         <div className="ps-grid">
           <div><span>Forma</span><b><FormValue value={p.form} /></b><Meter value={p.form - 4} max={5.5} tone="auto" /></div>
           <div><span>Moral</span><b>{p.morale}</b><Meter value={p.morale} tone="auto" /></div>
@@ -144,11 +151,11 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
         </dl>
         {own && act && (
           <div className="ps-actions">
-            <button className="btn btn-ghost" disabled={p.contract > 2} title={p.contract > 2 ? 'Solo se puede renovar con 2 o menos años de contrato' : ''} onClick={() => act((c) => renewContract(c, p.id))}>
-              Renovar · {terms.years} años a {fmtMoney(terms.wage)}/año
+            <button className="btn btn-ghost" disabled={p.contract > 2 || !!noRenew} title={noRenew ?? (p.contract > 2 ? 'Solo se puede renovar con 2 o menos años de contrato' : '')} onClick={() => act((c) => renewContract(c, p.id))}>
+              Renovar · {terms.years} años a {fmtMoney(terms.wage)}/año{stance === 'recela' ? ' (+25%: recela)' : stance === 'confia' ? ' (−10%: confía en ti)' : ''}
             </button>
             {confirmSell ? (
-              <button className="btn btn-danger" onClick={() => act((c) => quickSell(c, p.id))}>Confirmar venta por {fmtMoney(quickSalePrice(p))}</button>
+              <button className="btn btn-danger" onClick={() => act((c) => quickSell(c, p.id))}>Confirmar venta por {fmtMoney(quickSalePrice(p))}{breaksVow ? ' · rompe tu promesa' : ''}</button>
             ) : (
               <button className="btn btn-ghost btn-sell" disabled={!!blocker} title={blocker ?? ''} onClick={() => setConfirmSell(true)}>
                 Venta rápida · {fmtMoney(quickSalePrice(p))}
@@ -157,6 +164,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           </div>
         )}
         {blocker && own && <p className="muted small">{blocker}</p>}
+        {noRenew && <p className="small neg">{noRenew}.</p>}
       </div>
     </Modal>
   );

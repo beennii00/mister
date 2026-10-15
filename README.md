@@ -26,14 +26,14 @@ Copy `.env.example` to `.env` and set:
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
-AI_MODEL=claude-opus-5-5      # default; claude-haiku-5-5 is far cheaper
+AI_MODEL=claude-haiku-5-5     # default (Claude Haiku 5.5, the low-cost model); claude-sonnet-5-5 / claude-opus-5-5 for richer prose
 ```
 
 Restart `npm run dev`. The sidebar shows **Narrativa IA activa** when it's on.
 
 - Calls happen **server-side only** (`server/ai.ts`); the key never reaches the browser.
-- The engine sends structured facts (score, scorers, streak, table position, finances, mood). Claude only writes text. It never changes game state.
-- Output is JSON-schema constrained, then validated: wrong shape, oversized text, or any scoreline that differs from the real one gets rejected.
+- The engine sends structured facts (score, scorers, streak, table position, finances, mood) plus the career memory: active and recently resolved promises, the manager's credibility and the 3-5 most relevant memories, so reports can name who was promised what. Claude only writes text. It never changes game state.
+- Output is JSON-schema constrained, then validated against the facts: wrong shape, oversized text, a scoreline that differs from the real one, any figure the engine did not provide, or a proper name (two or more capitalised words) that is not in the facts gets the text rejected.
 - Every text is first written by the local narrator (`src/game/narrative.ts`), and the AI version replaces it when a valid response arrives. With no key, an invalid key, a refusal, a timeout or a usage limit, the game keeps the local text.
 - Not yet verified against the real API with a key: only against a mocked Anthropic endpoint (`tests/ai.test.ts`, `tests/server.test.ts`).
 

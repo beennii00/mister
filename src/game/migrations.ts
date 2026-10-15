@@ -3,7 +3,7 @@
 import type { Career } from './types';
 import { HOME_ADV, STYLE } from './data';
 
-export const SCHEMA = 3;
+export const SCHEMA = 4;
 
 type Raw = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -26,6 +26,14 @@ const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
       style: APPROACH_IDS.includes(cl.style) ? cl.style : STYLE[cl.id] ?? 'equilibrado',
       homeAdv: typeof cl.homeAdv === 'number' ? cl.homeAdv : HOME_ADV[cl.id] ?? 1.1,
     })),
+  }),
+  // v4: la palabra del míster (promesas, memoria y credibilidad).
+  3: (c) => ({
+    ...c,
+    version: 4,
+    promises: Array.isArray(c.promises) ? c.promises : [],
+    memories: Array.isArray(c.memories) ? c.memories : [],
+    credibility: typeof c.credibility === 'number' ? c.credibility : 70,
   }),
 };
 
@@ -61,11 +69,17 @@ export function validateCareer(c: unknown): string | null {
       if (typeof p?.id !== 'string' || typeof p?.name !== 'string' || !num(p?.ovr) || !num(p?.morale) || !num(p?.fitness) || !p?.season) return `Jugador dañado en ${cl.id}`;
     }
   }
-  for (const f of ['fixtures', 'results', 'lineup', 'news', 'events', 'market', 'offers', 'challenges', 'ledger', 'history', 'narratives']) {
+  for (const f of ['fixtures', 'results', 'lineup', 'news', 'events', 'market', 'offers', 'challenges', 'ledger', 'history', 'narratives', 'promises', 'memories']) {
     if (!Array.isArray(k[f])) return `Falta la lista «${f}»`;
   }
   for (const n of k.news) if (typeof n?.title !== 'string' || typeof n?.body !== 'string') return 'Noticia dañada';
   if (!k.board || !num(k.board.confidence) || !num(k.board.target)) return 'Datos de la junta dañados';
+  if (!num(k.credibility)) return 'Falta la credibilidad del míster';
+  for (const p of k.promises) {
+    if (typeof p?.id !== 'string' || !['playing_time', 'no_sell', 'points_target', 'sign_position'].includes(p.kind) || !['pending', 'kept', 'broken'].includes(p.status)) return 'Promesa dañada';
+    for (const f of ['season', 'createdMd', 'deadlineMd', 'need', 'progress', 'counted', 'window']) if (!num(p[f])) return `Promesa dañada («${f}»)`;
+  }
+  for (const m of k.memories) if (typeof m?.text !== 'string' || typeof m?.subjectId !== 'string') return 'Recuerdo dañado';
   if (!k.mods || !k.stats) return 'Faltan modificadores o estadísticas';
   if (k.phase === 'season_end' && !k.pendingSeason) return 'Falta el resumen de fin de temporada';
   if (k.pendingMatch && (!k.pendingMatch.live?.home || !num(k.pendingMatch.rngState))) return 'El partido en curso está dañado';

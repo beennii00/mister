@@ -5,6 +5,7 @@ import { club, userClub } from './league';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
 import { rumorText, saleText, signingText } from './narrative';
+import { onSale, onSigning, renewBlocker, stanceOf } from './promises';
 
 export const MAX_SQUAD = 28;
 export const MIN_SQUAD = 16;
@@ -92,6 +93,7 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     money(c, -price, `Fichaje: ${p.name}`);
     if (p.age < 21) c.stats.signedU21++;
     ensureLineup(c);
+    onSigning(c, rng);
     const facts = {
       jugador: p.name, edad: p.age, posicion: POSITION_LABEL[p.pos], club: userClub(c).name, procedencia: fromClub,
       precio: fmtMoney(price), salario: fmtMoney(wageDemand), contrato: p.contract, media: p.ovr, potencial: p.pot,
@@ -117,6 +119,7 @@ export function executeSale(c: Career, p: Player, amount: number, buyer: string,
   cl.squad = cl.squad.filter((x) => x.id !== p.id);
   c.offers = c.offers.filter((o) => o.playerId !== p.id);
   money(c, amount, `Venta: ${p.name}`);
+  onSale(c, p.id, rng);
   const profit = p.boughtFor !== undefined && amount > p.boughtFor ? amount - p.boughtFor : 0;
   if (profit > 0) c.stats.profitSales++;
   if (star) { moraleAll(c, -4); fans(c, -5); }
@@ -167,8 +170,9 @@ export function rejectOffer(career: Career, offerId: string): TxResult {
   });
 }
 
-export function renewalTerms(p: Player) {
-  const mult = p.personality === 'ambicioso' ? 1.3 : p.personality === 'leal' ? 1.05 : 1.15;
+/** Condiciones de renovación. Quien recela de tu palabra pide un 25% más; quien confía, un 10% menos. */
+export function renewalTerms(p: Player, stance: 'recela' | 'confia' | null = null) {
+  const mult = (p.personality === 'ambicioso' ? 1.3 : p.personality === 'leal' ? 1.05 : 1.15) + (stance === 'recela' ? 0.25 : stance === 'confia' ? -0.1 : 0);
   return { wage: roundMoney(Math.max(p.wage, baseWage(p.ovr, p.age)) * mult), years: p.age >= 31 ? 2 : 4 };
 }
 
@@ -177,7 +181,9 @@ export function renewContract(career: Career, playerId: string): TxResult {
     const p = userClub(c).squad.find((x) => x.id === playerId);
     if (!p) return { ok: false, msg: 'Jugador no encontrado.' };
     if (p.contract > 2) return { ok: false, msg: `A ${p.name} aún le quedan ${p.contract} temporadas.` };
-    const t = renewalTerms(p);
+    const blocked = renewBlocker(c, p);
+    if (blocked) return { ok: false, msg: blocked };
+    const t = renewalTerms(p, stanceOf(c, p.id));
     p.wage = t.wage;
     p.contract = t.years;
     moraleOne(p, 8);

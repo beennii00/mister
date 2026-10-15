@@ -161,7 +161,45 @@ export interface NewsItem {
   ai: boolean;
 }
 
-export interface EffectTag { text: string; tone: Tone }
+export interface EffectTag { text: string; tone: Tone; promise?: boolean }
+
+// ——— La palabra del míster: promesas verificables y memoria del mundo ———
+export type PromiseKind = 'playing_time' | 'no_sell' | 'points_target' | 'sign_position';
+export type Line = 'defensa' | 'medio' | 'ataque';
+
+export interface MisterPromise {
+  id: string;
+  kind: PromiseKind;
+  targetId: string;          // id de jugador, o 'junta' / 'aficion'
+  targetName: string;        // nombre en el momento de prometer (para textos)
+  season: number;
+  createdMd: number;         // primera jornada que cuenta
+  deadlineMd: number;        // última jornada que cuenta (incluida)
+  status: 'pending' | 'kept' | 'broken';
+  resolvedMd?: number;
+  text: string;              // el compromiso en palabras
+  source: string;            // evento que la originó
+  need: number;              // titularidades, puntos o fichajes exigidos
+  progress: number;
+  counted: number;           // partidos ya contabilizados
+  window: number;            // partidos que abarca el plazo
+  line?: Line;               // refuerzo prometido
+  minOvr?: number;
+  baseline?: string[];       // plantilla al prometer el refuerzo
+  playerId?: string;         // jugador implicado (refuerzo: el capitán que lo pidió)
+}
+
+export interface Memory {
+  id: string;
+  season: number;
+  md: number;
+  subjectId: string;         // jugador, 'junta' o 'aficion'
+  subjectName: string;
+  tone: Tone;
+  text: string;              // en boca del protagonista
+  weight: number;            // relevancia para la narrativa
+  promiseId?: string;
+}
 
 export interface EventChoice {
   id: string;
@@ -300,6 +338,9 @@ export interface Career {
   lastMatchId?: string;
   pendingMatch?: PendingMatch;  // partido del usuario detenido en el descanso
   perks: string[];
+  promises: MisterPromise[];
+  memories: Memory[];
+  credibility: number;        // 0-100: cuánto vale la palabra del míster
 }
 
 export interface Meta {

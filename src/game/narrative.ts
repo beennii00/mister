@@ -17,6 +17,27 @@ export interface MatchFacts {
   remontada: boolean; golTardio: boolean;
   joyaGoleadora?: { jugador: string; edad: number; golesTemporada: number };
   confianzaJunta: number; animo: Mood;
+  palabra?: MemoryFacts;
+}
+
+/** Memoria de la carrera que reciben la IA y las plantillas locales (ver promises.ts → memoryFacts). */
+export interface MemoryFacts {
+  credibilidad: number;
+  promesasActivas: { compromiso: string; protagonista: string; progreso: string; quedanJornadas: number }[];
+  promesasRecientes: { compromiso: string; protagonista: string; estado: 'cumplida' | 'incumplida' }[];
+  recuerdos: { quien: string; recuerdo: string }[];
+}
+
+/** Una frase de crónica que recuerda la palabra del míster, si hay algo que recordar. */
+export function palabraLine(m: MemoryFacts | undefined, mister: string): string {
+  const a = m?.promesasActivas[0];
+  if (a) {
+    const left = a.quedanJornadas ? `quedan ${a.quedanJornadas} ${a.quedanJornadas === 1 ? 'jornada' : 'jornadas'}` : 'sin margen';
+    return `La palabra de ${mister} sigue en juego: «${a.compromiso.charAt(0).toLowerCase()}${a.compromiso.slice(1)}» (${a.progreso}, ${left}).`;
+  }
+  const r = m?.promesasRecientes[0];
+  if (r) return r.estado === 'cumplida' ? `En el vestuario aún se comenta que ${mister} cumplió con ${r.protagonista}.` : `En la grada nadie olvida que ${mister} no cumplió con ${r.protagonista}.`;
+  return '';
 }
 
 const fmtMin = (m: number) => (m > 90 ? `90+${m - 90}'` : `${m}'`);
@@ -67,7 +88,8 @@ export function matchReport(f: MatchFacts, rng: Rng): Text {
         ? ['Asumo la responsabilidad. Nadie está más dolido que este vestuario.', 'No busco excusas. Hay que dar la cara y levantarse ya.']
         : ['Hoy no ha salido. Toca analizar, corregir y volver a competir.', 'Duele, pero la temporada es larga. Aprenderemos de esto.']
       : ['Un punto que sabe a poco, pero seguimos sumando.', 'Partido igualado. Nos vamos con la sensación de que pudimos ganar.'];
-  return { title: rng.pick(titles), body: [p1, p2, rng.pick(ctx[f.animo])].join('\n\n'), quote: { text: rng.pick(quotes), by: f.mister } };
+  const p3 = [rng.pick(ctx[f.animo]), palabraLine(f.palabra, f.mister)].filter(Boolean).join(' ');
+  return { title: rng.pick(titles), body: [p1, p2, p3].join('\n\n'), quote: { text: rng.pick(quotes), by: f.mister } };
 }
 
 export function signingText(f: { jugador: string; edad: number; posicion: string; club: string; procedencia: string; precio: string; salario: string; contrato: number; media: number; potencial: number }, rng: Rng): Text {
@@ -126,4 +148,16 @@ export function seasonStoryText(f: {
     `El club ingresa ${f.premio} en premios. ${f.cumplido ? `La junta renueva su confianza en ${f.mister}.` : `La junta exige a ${f.mister} una reacción inmediata.`}`,
   ].filter(Boolean);
   return { title, body: body.join('\n\n') };
+}
+
+export function promiseText(f: { club: string; mister: string; promesa: string; protagonista: string; estado: 'cumplida' | 'incumplida'; motivo?: string; progreso: string; credibilidad: number; consecuencia: string }, rng: Rng): Text {
+  const kept = f.estado === 'cumplida';
+  const title = kept
+    ? rng.pick([`${f.mister} cumple su palabra con ${f.protagonista}`, `Promesa cumplida: ${f.mister} no falla a ${f.protagonista}`])
+    : rng.pick([`${f.mister} falta a su palabra con ${f.protagonista}`, `Promesa rota en ${f.club}`]);
+  const how = kept ? 'ha cumplido' : f.motivo ? `no ha cumplido: ${f.protagonista} ${f.motivo}` : 'no ha cumplido';
+  return {
+    title,
+    body: `«${f.promesa}». Eso prometió ${f.mister}, y ${how} (${f.progreso}).\n\n${f.consecuencia} ${kept ? 'Su palabra gana peso' : 'Su palabra pierde valor'}: la credibilidad del míster queda en ${f.credibilidad} sobre 100.`,
+  };
 }

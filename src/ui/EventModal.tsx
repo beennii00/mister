@@ -4,6 +4,7 @@ import { choiceBlocker } from '../game/events';
 import { userClub } from '../game/league';
 import { AiBadge, Icon, Modal } from './kit';
 import { Cromo, Portrait, kitOf, type NpcRole } from './art';
+import { BondNote } from './Palabra';
 
 /** Quién protagoniza cada escena cuando no hay un jugador implicado. */
 const CAST: Record<string, { role: NpcRole; who: string }> = {
@@ -34,7 +35,7 @@ export function EventModal({ career, event, onChoose, onLater }: { career: Caree
       <div className="scene">
         <div className="scene-cast">
           {player ? (
-            <Cromo p={player} club={me} role={PLAYER_ROLE[event.def]} />
+            <Cromo p={player} club={me} role={PLAYER_ROLE[event.def]} note={<BondNote career={career} playerId={player.id} />} />
           ) : (
             <figure className="npc">
               <div className="npc-art"><Portrait seed={`${me.id}:${cast.role}`} role={cast.role} kit={kitOf(me)} size={128} label={`Retrato: ${cast.who}`} /></div>
@@ -61,7 +62,9 @@ export function EventModal({ career, event, onChoose, onLater }: { career: Caree
                       <b className="opt-label">{ch.label}</b>
                       <span className="opt-desc">{ch.desc}</span>
                       <span className="opt-notes">
-                        {ch.effects.map((e, k) => <span key={k} className={`note note-${e.tone}`}><i aria-hidden="true">{MARK[e.tone]}</i><span className="sr-only">{SR[e.tone]}</span>{e.text}</span>)}
+                        {ch.effects.map((e, k) => e.promise
+                          ? <span key={k} className="note note-promise"><i aria-hidden="true">✎</i>{e.text}</span>
+                          : <span key={k} className={`note note-${e.tone}`}><i aria-hidden="true">{MARK[e.tone]}</i><span className="sr-only">{SR[e.tone]}</span>{e.text}</span>)}
                       </span>
                       {blocker && <em className="opt-block">No disponible: {blocker}</em>}
                     </span>

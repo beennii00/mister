@@ -8,6 +8,7 @@ import { addNews, board, ensureLineup, finances, fmtMoney, money } from './commo
 import { seasonStoryText } from './narrative';
 import { generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
 import { newChallenges } from './progression';
+import { closeSeasonPromises, memoryFacts, renewBlocker, stanceOf } from './promises';
 
 export const PRIZES = [12, 9, 7, 5.5, 4.5, 3.5, 3, 2.5, 2, 1.5].map((m) => m * 1_000_000);
 
@@ -26,6 +27,7 @@ function develop(p: Player, rng: Rng, penalty: number) {
 
 /** Se ejecuta tras la última jornada: evalúa objetivos, premios y desarrollo. */
 export function finishSeason(c: Career, rng: Rng) {
+  closeSeasonPromises(c, rng);
   const tbl = table(c);
   const pos = tbl.findIndex((r) => r.clubId === c.clubId) + 1;
   const row = tbl[pos - 1];
@@ -82,7 +84,7 @@ export function finishSeason(c: Career, rng: Rng) {
   c.pendingSeason = summary;
   c.narratives.push({
     id: `r-t${c.season}`, kind: 'temporada', target: 'season', targetId: summary.story.id,
-    facts: { ...facts, victorias: row.w, empates: row.d, derrotas: row.l, golesFavor: row.gf, golesContra: row.ga, mejorJugador: summary.bestPlayer?.name, confianzaJunta: Math.round(c.board.confidence), descendidos: relegated.map((id) => club(c, id).name) },
+    facts: { ...facts, victorias: row.w, empates: row.d, derrotas: row.l, golesFavor: row.gf, golesContra: row.ga, mejorJugador: summary.bestPlayer?.name, confianzaJunta: Math.round(c.board.confidence), descendidos: relegated.map((id) => club(c, id).name), memoria: memoryFacts(c) },
   });
   addNews(c, 'temporada', story, met ? 'pos' : 'neg');
 
@@ -183,7 +185,7 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
     const leaving = new Map<Player, 'libre' | 'retiro'>();
     for (const p of cl.squad) {
       if (isUser && p.contract <= 1) {
-        if (renewIds.includes(p.id)) { const t = renewalTerms(p); p.wage = t.wage; p.contract = t.years; }
+        if (renewIds.includes(p.id) && !renewBlocker(c, p)) { const t = renewalTerms(p, stanceOf(c, p.id)); p.wage = t.wage; p.contract = t.years; }
         else { leaving.set(p, 'libre'); continue; }
       } else if (p.contract <= 1) p.contract = rng.int(2, 4);
       else p.contract--;

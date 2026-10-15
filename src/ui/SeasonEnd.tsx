@@ -5,6 +5,7 @@ import { club as clubOf, objectiveLabel, table, userClub } from '../game/league'
 import { fmtMoney } from '../game/common';
 import { expiringPlayers } from '../game/season';
 import { renewalTerms } from '../game/transfers';
+import { renewBlocker, stanceOf } from '../game/promises';
 import { AiBadge, Crest, Icon, Ovr, seasonLabel } from './kit';
 
 export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewIds: string[]) => void }) {
@@ -16,7 +17,7 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
   const writing = career.narratives.some((n) => n.targetId === s.story.id);
   const champion = clubOf(career, s.champion);
   const toggle = (id: string) => setRenew((r) => { const n = new Set(r); n.has(id) ? n.delete(id) : n.add(id); return n; });
-  const extraWages = expiring.filter((p) => renew.has(p.id)).reduce((sum, p) => sum + renewalTerms(p).wage - p.wage, 0);
+  const extraWages = expiring.filter((p) => renew.has(p.id) && !renewBlocker(career, p)).reduce((sum, p) => sum + renewalTerms(p, stanceOf(career, p.id)).wage - p.wage, 0);
 
   return (
     <div className="season-end">
@@ -94,14 +95,15 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
               <p className="muted small">Marca a quién quieres renovar. El resto se marchará libre.</p>
               <ul className="contract-list">
                 {expiring.map((p) => {
-                  const t = renewalTerms(p);
-                  const on = renew.has(p.id);
+                  const t = renewalTerms(p, stanceOf(career, p.id));
+                  const refuses = renewBlocker(career, p);
+                  const on = renew.has(p.id) && !refuses;
                   return (
                     <li key={p.id}>
-                      <button className={`toggle ${on ? 'on' : ''}`} onClick={() => toggle(p.id)} aria-pressed={on}>
+                      <button className={`toggle ${on ? 'on' : ''}`} onClick={() => toggle(p.id)} aria-pressed={on} disabled={!!refuses} title={refuses ?? ''}>
                         <span className="toggle-box">{on && <Icon name="check" size={13} />}</span>
                         <span className="ct-name"><b>{p.name}</b><small>{p.pos} · {p.age} años · <Ovr value={p.ovr} size="sm" /></small></span>
-                        <span className="ct-terms">{on ? `${t.years} años · ${fmtMoney(t.wage)}/año` : 'Se marcha libre'}</span>
+                        <span className="ct-terms">{refuses ? 'No renovará: no se fía de tu palabra' : on ? `${t.years} años · ${fmtMoney(t.wage)}/año` : 'Se marcha libre'}</span>
                       </button>
                     </li>
                   );

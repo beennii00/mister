@@ -45,7 +45,11 @@ const COUNTER: Record<Approach, Approach> = { ofensivo: 'contragolpe', defensivo
 function resolveAll(c: Career, bot: Bot): Career {
   while (c.events.length) {
     const ev = c.events[0];
-    const enabled = availableChoices(c, ev);
+    // Los bots no saben cumplir promesas (alinear a quien prometieron, fichar el refuerzo...), así que no las hacen.
+    // Con MENTIROSO=1 sí prometen: mide lo que cuesta dar la palabra y no cumplirla.
+    const all = availableChoices(c, ev);
+    const honest = all.filter((ch) => !ch.effects.some((e) => e.promise));
+    const enabled = process.env.MENTIROSO === '1' || !honest.length ? all : honest;
     const score = (ch: (typeof enabled)[number]) => ch.effects.filter((e) => e.tone === 'pos').length - ch.effects.filter((e) => e.tone === 'neg').length;
     const pick = bot === 'pasivo' ? enabled[0] : [...enabled].sort((a, b) => score(b) - score(a))[0];
     c = resolveEvent(c, ev.id, pick.id).career;

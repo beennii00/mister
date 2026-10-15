@@ -11,6 +11,7 @@ import { generateMarket, maybeIncomingOffer } from './transfers';
 import { maybeTriggerEvent } from './events';
 import { checkChallenges, newChallenges } from './progression';
 import { aiTransferWindow, finishSeason } from './season';
+import { memoryFacts, trackPromises } from './promises';
 
 export { SCHEMA as SAVE_VERSION } from './migrations';
 import { SCHEMA } from './migrations';
@@ -57,6 +58,9 @@ export function createCareer(o: NewCareerOptions): Career {
     history: [],
     narratives: [],
     perks,
+    promises: [],
+    memories: [],
+    credibility: 70,
   };
   ensureLineup(c);
   c.market = generateMarket(c, rng);
@@ -289,6 +293,9 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   if (c.balance < 0) board(c, -2);
   fans(c, res === 'W' ? 3 + (gf - ga >= 3 ? 2 : 0) : res === 'L' ? -3 : -0.5);
 
+  // La palabra del míster: el motor comprueba cada promesa con lo que ha pasado en el campo
+  trackPromises(c, r, rng);
+
   // Crónica
   const goals = r.events.filter((e) => e.type === 'gol');
   const sideOf = (side: 'home' | 'away' | null) => (side === 'home' ? club(c, r.home).name : club(c, r.away).name);
@@ -315,6 +322,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
     remontada: res === 'W' && trailed, golTardio: res !== 'L' && !!lastOurs && lastOurs.min >= 85,
     joyaGoleadora: young ? { jugador: young.name, edad: young.age, golesTemporada: young.season.goals } : undefined,
     confianzaJunta: Math.round(c.board.confidence), animo: mood,
+    palabra: memoryFacts(c),
   };
   const text = matchReport(facts, rng);
   const item = addNews(c, 'cronica', text, res === 'W' ? 'pos' : res === 'L' ? 'neg' : 'neu', { kind: 'cronica', facts: facts as unknown as Record<string, unknown> });

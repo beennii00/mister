@@ -7,7 +7,9 @@ export const NARRATIVE_KINDS = ['cronica', 'noticia', 'evento', 'temporada'] as 
 export type NarrativeKind = (typeof NARRATIVE_KINDS)[number];
 export interface Narrative { title: string; body: string; quote?: string }
 
-const model = () => process.env.AI_MODEL || 'claude-opus-5-5';
+// Por defecto, el modelo económico: textos cortos y muy guiados por hechos no necesitan más.
+export const DEFAULT_MODEL = 'claude-haiku-5-5';
+const model = () => process.env.AI_MODEL || DEFAULT_MODEL;
 export const aiEnabled = () => !!process.env.ANTHROPIC_API_KEY && process.env.AI_DISABLED !== '1';
 export const aiStatus = () => ({ ai: aiEnabled(), model: aiEnabled() ? model() : null });
 
@@ -19,6 +21,8 @@ Reglas inquebrantables:
 - Puedes aportar color (ambiente, emociones, interpretación), nunca datos nuevos verificables.
 - El tono sigue al contexto: rachas negativas o "animo" crítico/crisis → prensa dura; euforia → entusiasmo; caja en negativo → preocupación económica.
 - Todos los clubes y jugadores son ficticios. No menciones clubes, ligas ni futbolistas reales.
+- Si el JSON incluye «memoria» o «palabra» (promesas del entrenador, su credibilidad y recuerdos de jugadores, junta o afición), úsala para dar continuidad: cita a los protagonistas por su nombre y respeta el estado exacto de cada promesa (activa, cumplida o incumplida). No inventes promesas ni recuerdos.
+- No escribas cifras ni nombres propios que no estén en el JSON: el texto se contrasta con el estado del juego y se descarta si los contradice.
 - Texto plano: sin markdown, sin emojis, sin listas. Separa párrafos con una línea en blanco.`;
 
 const INSTRUCTIONS: Record<NarrativeKind, string> = {
@@ -34,6 +38,52 @@ const SCHEMA = {
   required: ['title', 'body', 'quote'],
   additionalProperties: false,
 };
+
+// ——— Validador canónico: la IA redacta, pero no puede contradecir al motor ———
+const NUM_RE = /\d+(?:[.,]\d+)?/g;
+const normNum = (x: string) => String(parseFloat(x.replace(',', '.')));
+/** Números «de oficio» que no hace falta que estén en los hechos (los 90 minutos, los 3 puntos, el once…). */
+const FREE_NUMBERS = new Set(['0', '1', '2', '3', '11', '45', '90']);
+/** Palabras con mayúscula que no son nombres del mundo del juego. */
+const FREE_WORDS = new Set(['el', 'la', 'los', 'las', 'liga', 'meridional', 'área', 'míster', 'mister', 'don', 'doña']);
+
+/** Todo lo que el motor afirma en los hechos: sus cifras y su vocabulario (para nombres propios). */
+function canon(facts: unknown) {
+  const nums = new Set<string>(), words = new Set<string>();
+  const walk = (v: unknown): void => {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      for (const x of [String(v), v.toFixed(1), v.toFixed(2), String(Math.round(v))]) nums.add(normNum(x));
+    } else if (typeof v === 'string') {
+      for (const m of v.matchAll(NUM_RE)) nums.add(normNum(m[0]));
+      for (const w of v.match(/[\p{L}'’]+/gu) ?? []) words.add(w.toLowerCase());
+    } else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(facts);
+  return { nums, words };
+}
+
+/** Motivo por el que el texto contradice los hechos (cifras o nombres que el motor no ha dado), o null. */
+export function contradiction(text: string, facts: Record<string, unknown>): string | null {
+  const { nums, words } = canon(facts);
+  // Minutos de añadido («90+4'»): cuenta el minuto real
+  let rest = text.replace(/(\d{2})\s?\+\s?(\d{1,2})/g, (_m, a, b) => ` ${Number(a) + Number(b)} `);
+  for (const m of rest.matchAll(NUM_RE)) {
+    const n = normNum(m[0]);
+    if (!FREE_NUMBERS.has(n) && !nums.has(n)) return `cifra no respaldada: ${m[0]}`;
+  }
+  // Nombres propios: dos o más palabras seguidas con mayúscula (en castellano, fuera de inicio de frase, casi siempre nombres)
+  rest = text.replace(/[«»"“”()]/g, ' ');
+  for (const m of rest.matchAll(/(?:^|[^\p{L}])((?:\p{Lu}[\p{L}'’-]*\s+)+\p{Lu}[\p{L}'’-]*)/gu)) {
+    const before = rest.slice(0, m.index! + m[0].length - m[1].length).trimEnd();
+    const sentenceStart = before === '' || /[.!?¡¿:\n]$/.test(before);
+    const seq = m[1].split(/\s+/).slice(sentenceStart ? 1 : 0);
+    if (seq.length < 2) continue;
+    const unknown = seq.find((w) => !FREE_WORDS.has(w.toLowerCase()) && !words.has(w.toLowerCase().replace(/[-’']+$/, '')));
+    if (unknown) return `nombre no respaldado: ${seq.join(' ')}`;
+  }
+  return null;
+}
 
 /** Valida la salida de la IA. Devuelve null si no es utilizable. */
 export function validateNarrative(raw: unknown, facts: Record<string, unknown>): Narrative | null {
@@ -54,6 +104,8 @@ export function validateNarrative(raw: unknown, facts: Record<string, unknown>):
       if (cited.some((s) => !ok.has(s))) return null;
     }
   }
+  // Guardia canónica: ninguna cifra ni nombre propio fuera de lo que dice el motor
+  if (contradiction(`${t}\n${b}\n${q}`, facts)) return null;
   return { title: t, body: b, quote: q || undefined };
 }
 

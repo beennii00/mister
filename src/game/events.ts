@@ -7,6 +7,7 @@ import { buildSheet, simulateMatch, aiApproach } from './sim';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne } from './common';
 import { executeSale, maybeIncomingOffer, sellBlocker } from './transfers';
+import { marketHasUpgrade, memoryFacts, promiseBlocker, promiseNoSell, promisePlayingTime, promisePoints, promiseSigning, promiseTag, trustNote, trusted, weakestLine } from './promises';
 
 interface Draft { kicker: string; title: string; body: string; playerId?: string; data: Record<string, number | string>; choices: EventChoice[] }
 
@@ -54,11 +55,12 @@ const DEFS: EventDef[] = [
         choices: [
           { id: 'aceptar', label: 'Aceptar la oferta', desc: 'Ingresas una cifra enorme, pero el equipo pierde a su referente.', effects: [pos(fmtMoney(amount, true)), neg('Pierdes a tu mejor jugador'), neg('Vestuario −4 · Afición −5')] },
           { id: 'rechazar', label: 'No está en venta', desc: 'Mantienes el nivel del equipo. Él no lo va a entender.', effects: [neg(`Moral de ${p.name} −${amb ? 18 : 10}`), pos('Afición +4')] },
+          { id: 'intocable', label: 'Rechazar y declararlo intocable', desc: 'Lo dices en público: no se vende esta temporada. Si lo vendes, la grada no lo olvidará.', effects: [promiseTag('No se venderá hasta final de temporada'), pos(`Afición +${trusted(c, 6)} · ${p.name} +${trusted(c, 8)}${trustNote(c)}`)] },
           { id: 'blindar', label: 'Rechazar y blindarlo', desc: 'Nuevo contrato de cuatro años con un salario mucho mayor.', effects: [neg(`Salario ${fmtMoney(p.wage)} → ${fmtMoney(newWage)}/año`), pos('Moral +12'), pos('Contrato hasta 4 años')] },
         ],
       };
     },
-    check: (c, ev, choice) => (choice === 'aceptar' ? (findP(c, ev.playerId) ? sellBlocker(c, String(ev.playerId)) : 'El jugador ya no está en el club') : null),
+    check: (c, ev, choice) => (choice === 'aceptar' ? (findP(c, ev.playerId) ? sellBlocker(c, String(ev.playerId)) : 'El jugador ya no está en el club') : choice === 'intocable' ? promiseBlocker(c, 'no_sell', String(ev.playerId)) : null),
     resolve(c, ev, choice, rng) {
       const p = findP(c, ev.playerId);
       if (!p) return 'El jugador ya no está en el club.';
@@ -66,6 +68,12 @@ const DEFS: EventDef[] = [
         executeSale(c, p, Number(ev.data.amount), String(ev.data.buyer), rng);
         board(c, 4);
         return `${p.name} se marcha al ${ev.data.buyer} por ${fmtMoney(Number(ev.data.amount))}. La caja respira; el vestuario, no tanto.`;
+      }
+      if (choice === 'intocable') {
+        promiseNoSell(c, p, ev.def);
+        fans(c, trusted(c, 6));
+        moraleOne(p, trusted(c, 8));
+        return `«${p.name} no se vende». Lo has dicho delante de las cámaras: ahora es una promesa hasta final de temporada.`;
       }
       if (choice === 'rechazar') {
         moraleOne(p, p.personality === 'ambicioso' ? -18 : -10);
@@ -90,11 +98,12 @@ const DEFS: EventDef[] = [
         choices: [
           { id: 'titular', label: 'Darle la titularidad', desc: 'Entra en el once del próximo partido y gana confianza.', effects: [neu('Entra en el once'), pos('Moral +15 · Potencial +2'), neg('El titular desplazado se enfada')] },
           { id: 'plan', label: 'Plan de desarrollo individual', desc: 'Entrenador específico y seguimiento diario. El resultado no está garantizado.', effects: [neg(`−${fmtMoney(planCost(c))}`), pos('Media +1 a +3, sin superar su potencial'), pos('Moral +5')] },
+          { id: 'prometer', label: 'Prometerle minutos', desc: 'Le das tu palabra. El motor llevará la cuenta partido a partido.', effects: [promiseTag('Titular en 2 de las próximas 3 jornadas'), pos(`Moral +${trusted(c, 10)}${trustNote(c)}`)] },
           { id: 'paciencia', label: 'Pedirle paciencia', desc: 'Su momento llegará... o eso le dices.', effects: [neg('Moral −12'), neg('Podría pedir salir')] },
         ],
       };
     },
-    check: (c, ev, choice) => (choice === 'plan' ? needCash(c, planCost(c)) ?? (c.mods.devPlans[String(ev.playerId)] === c.season ? 'Ya tuvo un plan esta temporada' : null) : null),
+    check: (c, ev, choice) => (choice === 'plan' ? needCash(c, planCost(c)) ?? (c.mods.devPlans[String(ev.playerId)] === c.season ? 'Ya tuvo un plan esta temporada' : null) : choice === 'prometer' ? promiseBlocker(c, 'playing_time', String(ev.playerId)) : null),
     resolve(c, ev, choice, rng) {
       const p = findP(c, ev.playerId);
       if (!p) return 'El jugador ya no está en el club.';
@@ -124,6 +133,11 @@ const DEFS: EventDef[] = [
         moraleOne(p, 5);
         return `${p.name} arranca su plan individual y ya se nota: sube a ${p.ovr} de media.`;
       }
+      if (choice === 'prometer') {
+        promisePlayingTime(c, p, ev.def);
+        moraleOne(p, trusted(c, 10));
+        return `Le das tu palabra a ${p.name}: será titular en al menos 2 de los próximos 3 partidos. Ponlo en el once: el motor lleva la cuenta.`;
+      }
       moraleOne(p, -12);
       return `${p.name} acepta esperar, pero sale del despacho con cara de pocos amigos.`;
     },
@@ -134,20 +148,32 @@ const DEFS: EventDef[] = [
     create(c) {
       const cap = findP(c, userClub(c).captainId)!;
       const losses = lastResults(c, 3).filter((r) => r === 'L').length;
+      const { line, minOvr } = weakestLine(c);
       return {
         kicker: 'Vestuario · Capitán', title: `${cap.name} da un golpe en la mesa`, playerId: cap.id,
         body: `El capitán ${cap.name} ha pedido hablar contigo tras ${losses} derrotas en los últimos tres partidos. Cree que el equipo ha perdido la identidad y que algunos compañeros no están dando la talla. El vestuario espera tu reacción.`,
-        data: { losses },
+        data: { losses, line, minOvr },
         choices: [
           { id: 'publico', label: 'Darle la razón en público', desc: 'Respaldas al capitán delante de todos.', effects: [pos('Vestuario +5'), pos(`${cap.name} +8`), neg('Junta −4: imagen de debilidad')] },
           { id: 'privado', label: 'Reunión a puerta cerrada', desc: 'Escuchas, pactas y no sale nada de la sala.', effects: [pos(`${cap.name} +10`), pos('Vestuario +2')] },
+          { id: 'refuerzo', label: `Prometerle un refuerzo para la ${line}`, desc: `Llegará alguien de ${minOvr} o más de media antes de 3 jornadas. Tendrás que ficharlo tú.`, effects: [promiseTag(`Fichar para la ${line} (media ${minOvr}+) en 3 jornadas`), pos(`${cap.name} +${trusted(c, 8)} · Vestuario +${trusted(c, 3)}${trustNote(c)}`)] },
           { id: 'autoridad', label: 'Recordarle quién manda', desc: 'Aquí las decisiones las toma el míster.', effects: [neg(`${cap.name} −15 y peor forma`), pos('Junta +3'), neg('Vestuario −2')] },
         ],
       };
     },
+    check: (c, ev, choice) => (choice === 'refuerzo'
+      ? promiseBlocker(c, 'sign_position', String(ev.playerId)) ?? (marketHasUpgrade(c, ev.data.line as 'defensa', Number(ev.data.minOvr)) ? null : `No hay en el mercado nadie que mejore la ${ev.data.line}`)
+      : null),
     resolve(c, ev, choice) {
       const cap = findP(c, ev.playerId);
       if (!cap) return 'El capitán ya no está en el club.';
+      if (choice === 'refuerzo') {
+        const line = ev.data.line as 'defensa' | 'medio' | 'ataque';
+        promiseSigning(c, cap, line, Number(ev.data.minOvr), ev.def);
+        moraleOne(cap, trusted(c, 8));
+        moraleAll(c, trusted(c, 3));
+        return `Prometes a ${cap.name} un refuerzo para la ${line} antes de tres jornadas. El mercado te espera.`;
+      }
       if (choice === 'publico') { moraleAll(c, 5); moraleOne(cap, 8); board(c, -4); return 'El vestuario cierra filas, aunque en el palco no gusta ver al míster cediendo.'; }
       if (choice === 'privado') { moraleOne(cap, 10); moraleAll(c, 2); return `Conversación larga y sincera. ${cap.name} sale reforzado.`; }
       moraleOne(cap, -15); cap.form = clamp(cap.form - 0.5, 4, 9.5); board(c, 3); moraleAll(c, -2);
@@ -326,12 +352,14 @@ const DEFS: EventDef[] = [
         choices: [
           { id: 'ceder', label: off ? 'Pasar a un estilo equilibrado' : 'Cambiar a un estilo ofensivo', desc: 'Escuchas a la grada y cambias el plan.', effects: [neu(`Táctica → ${APPROACHES[off ? 'equilibrado' : 'ofensivo'].label}`), pos('Afición +8'), pos('Junta +2')] },
           { id: 'defender', label: 'Defender tu plan en rueda de prensa', desc: 'Convicción ante todo.', effects: [neg('Afición −5'), pos('Vestuario +4')] },
+          { id: 'prometer', label: 'Prometer una reacción', desc: '«Sacaremos al menos 4 puntos en las próximas 2 jornadas.»', effects: [promiseTag('4 puntos en 2 jornadas (ante la afición)'), pos(`Afición +${trusted(c, 6)}${trustNote(c)}`)] },
           { id: 'puertas', label: 'Abrir un entrenamiento a la afición', desc: 'Acercar al equipo a su gente.', effects: [neg('−100 K€'), pos('Afición +10'), pos('Vestuario +2')] },
         ],
       };
     },
-    check: (c, _ev, choice) => (choice === 'puertas' ? needCash(c, 100_000) : null),
+    check: (c, _ev, choice) => (choice === 'puertas' ? needCash(c, 100_000) : choice === 'prometer' ? promiseBlocker(c, 'points_target', 'aficion') : null),
     resolve(c, ev, choice) {
+      if (choice === 'prometer') { promisePoints(c, 'aficion', ev.def); fans(c, trusted(c, 6)); return 'Lo prometes ante las peñas: 4 puntos en las dos próximas jornadas. La grada lo apunta.'; }
       if (choice === 'ceder') { userClub(c).approach = ev.data.to as 'ofensivo' | 'equilibrado'; fans(c, 8); board(c, 2); return `Cambio de rumbo: el equipo jugará en clave ${APPROACHES[ev.data.to as 'ofensivo'].label.toLowerCase()}.`; }
       if (choice === 'defender') { fans(c, -5); moraleAll(c, 4); return 'El vestuario se siente protegido; la grada, menos escuchada.'; }
       money(c, -100_000, 'Entrenamiento a puertas abiertas'); fans(c, 10); moraleAll(c, 2);
@@ -357,6 +385,7 @@ const DEFS: EventDef[] = [
         : s >= 3
           ? `Llevan ${s} victorias seguidas. ¿Es ${userClub(c).name} candidato a algo más que «${objectiveLabel(c.board.target).toLowerCase()}»?`
           : `El próximo rival es el ${opp.name}, ${oppPos}º en la tabla. ¿Qué partido espera?`;
+      const pressing = c.stats.streak <= -1 || positionOf(c) > c.board.target;
       return {
         kicker: 'Prensa · Previa', title: 'Rueda de prensa previa',
         body: `Sala de prensa llena antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}. La pregunta que abre la comparecencia: «${q}»`,
@@ -365,10 +394,13 @@ const DEFS: EventDef[] = [
           { id: 'confiado', label: 'Respuesta ambiciosa: «Vamos a ganar»', desc: 'Subes la presión... y la moral.', effects: [pos('Vestuario +5'), pos('Si ganas: afición +4'), neg('Si pierdes: junta y afición −4')] },
           { id: 'prudente', label: 'Respuesta prudente', desc: 'Partido a partido. Sin titulares.', effects: [pos('Junta +1')] },
           { id: 'provocar', label: 'Lanzar un dardo al rival', desc: 'La grada lo adorará. El rival, no.', effects: [pos('Afición +6 · Vestuario +2'), neg(`${opp.name} más motivado (+2 de nivel)`)] },
+          ...(pressing ? [{ id: 'prometer', label: 'Comprometerse ante la junta', desc: '«Sacaremos al menos 4 puntos en las próximas 2 jornadas.»', effects: [promiseTag('4 puntos en 2 jornadas (ante la junta)'), pos(`Junta +${trusted(c, 4)}${trustNote(c)}`)] }] : []),
         ],
       };
     },
+    check: (c, _ev, choice) => (choice === 'prometer' ? promiseBlocker(c, 'points_target', 'junta') : null),
     resolve(c, ev, choice) {
+      if (choice === 'prometer') { promisePoints(c, 'junta', ev.def); board(c, trusted(c, 4)); return '«4 puntos en las dos próximas». El palco ha tomado nota de cada palabra.'; }
       if (choice === 'confiado') { moraleAll(c, 5); c.mods.pressBold = true; return '«Vamos a ganar». El titular ya está en todas las portadas.'; }
       if (choice === 'prudente') { board(c, 1); return 'Comparecencia sin sobresaltos. Nadie podrá usar tus palabras en tu contra.'; }
       fans(c, 6); moraleAll(c, 2); c.mods.oppBoost = 2;
@@ -385,15 +417,18 @@ const DEFS: EventDef[] = [
         body: `${p.name} ha comunicado al club que no está contento (moral ${p.morale}/100) y pide salir. Su entorno asegura que no renovará si nada cambia, y su malestar empieza a notarse en los entrenamientos.`,
         data: { raise: roundMoney(p.wage * 1.25) },
         choices: [
+          ...(!c.lineup.includes(p.id) ? [{ id: 'minutos', label: 'Prometerle protagonismo', desc: 'Titular en 2 de los próximos 3 partidos. Si no cumples, se irá peor de lo que vino.', effects: [promiseTag('Titular en 2 de las próximas 3 jornadas'), pos(`Moral +${trusted(c, 15)}${trustNote(c)}`)] }] : []),
           { id: 'vender', label: 'Abrirle la puerta', desc: 'Que su agente busque destino.', effects: [neu('Llegará una oferta (≈90% de su valor)'), pos('Moral +5')] },
           { id: 'convencer', label: 'Convencerle con una mejora', desc: 'Un aumento de sueldo para recuperar su sonrisa.', effects: [neg(`Salario +25% (${fmtMoney(roundMoney(p.wage * 1.25))}/año)`), pos('Moral +25')] },
           { id: 'ignorar', label: 'Ignorar la petición', desc: 'Tiene contrato. Que cumpla.', effects: [neg('Moral −10'), neg('Vestuario −3')] },
         ],
       };
     },
+    check: (c, ev, choice) => (choice === 'minutos' ? promiseBlocker(c, 'playing_time', String(ev.playerId)) : null),
     resolve(c, ev, choice, rng) {
       const p = findP(c, ev.playerId);
       if (!p) return 'El jugador ya no está en el club.';
+      if (choice === 'minutos') { promisePlayingTime(c, p, ev.def); moraleOne(p, trusted(c, 15)); return `${p.name} se queda con tu palabra: titular en 2 de los próximos 3 partidos.`; }
       if (choice === 'vender') { moraleOne(p, 5); const o = maybeIncomingOffer(c, rng, true, p.id, 0.9); return o ? `${p.name} queda transferible: el ${o.fromClub} ofrece ${fmtMoney(o.amount)}.` : `${p.name} queda transferible. Ya tenía una oferta pendiente: revísala en Fichajes.`; }
       if (choice === 'convencer') { p.wage = Number(ev.data.raise); moraleOne(p, 25); return `${p.name} acepta la mejora y promete dejarse la piel.`; }
       moraleOne(p, -10); moraleAll(c, -3);
@@ -494,6 +529,7 @@ export function maybeTriggerEvent(c: Career, rng: Rng, chance = 0.6) {
       jugador: player ? { nombre: player.name, edad: player.age, media: player.ovr, potencial: player.pot, personalidad: player.personality, moral: player.morale } : undefined,
       opciones: ev.choices.map((x) => x.label),
       contexto: { posicion: positionOf(c), jornada: c.md - 1, racha: c.stats.streak, confianzaJunta: Math.round(c.board.confidence), caja: fmtMoney(c.balance) },
+      memoria: memoryFacts(c),
     },
   });
 }

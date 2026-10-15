@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { narrate, validateNarrative } from '../server/ai';
+import { DEFAULT_MODEL, contradiction, narrate, validateNarrative } from '../server/ai';
 import { applyNarrative } from '../src/narrativeClient';
 import { createCareer } from '../src/game/career';
 
@@ -14,6 +14,23 @@ describe('validación de la salida de la IA', () => {
   });
   test('rechaza marcadores inventados', () => {
     expect(validateNarrative({ title: 'Goleada del Montalbán', body: 'Un contundente 4-0 que nadie esperaba en el Alcázar esta noche.', quote: '' }, facts)).toBeNull();
+  });
+  test('validador canónico: rechaza cifras y nombres propios que el motor no ha dado', () => {
+    const f = {
+      ...facts, goles: [{ minuto: 94, jugador: 'Hugo Iturbe', equipo: 'Real Montalbán CF' }], posesion: 57,
+      memoria: { promesasActivas: [{ compromiso: 'Pablo Urquiza será titular en al menos 2 de los próximos 3 partidos', protagonista: 'Pablo Urquiza', progreso: 'titular 1/2', quedanJornadas: 1 }] },
+    };
+    // Coherente: nombres y cifras del JSON, minuto de añadido incluido
+    expect(contradiction('Hugo Iturbe marcó en el 90+4 y el Real Montalbán CF tuvo el 57% del balón. Pablo Urquiza sigue esperando su segunda titularidad.', f)).toBeNull();
+    // Cifras inventadas
+    expect(contradiction('El Montalbán remató 23 veces.', f)).toMatch(/cifra/);
+    expect(contradiction('Hugo Iturbe marcó en el 90+7.', f)).toMatch(/cifra/);
+    // Nombres inventados (dos palabras con mayúscula que no están en los hechos)
+    expect(contradiction('Tras el partido, Pedro Gómez pidió calma.', f)).toMatch(/nombre/);
+    // Inicio de frase con mayúscula no cuenta como nombre
+    expect(contradiction('Después Hugo Iturbe celebró con la grada.', f)).toBeNull();
+    // Y la salida entera se descarta si lo contradice
+    expect(validateNarrative({ title: 'Pedro Gómez salva al Montalbán', body: 'Un 2-1 trabajado que mantiene vivo el sueño del título en el Alcázar.', quote: '' }, f)).toBeNull();
   });
   test('rechaza estructuras inválidas o vacías', () => {
     expect(validateNarrative(null, facts)).toBeNull();
@@ -55,15 +72,29 @@ describe('proveedor Claude (API simulada)', () => {
     usage: { input_tokens: 10, output_tokens: 10 },
   });
 
-  test('envía hechos estructurados y devuelve texto validado', async () => {
+  test('envía hechos estructurados y devuelve texto validado (modelo económico por defecto)', async () => {
     reply = () => message(JSON.stringify({ title: 'El Montalbán sufre pero gana', body: 'Un 2-1 trabajado que mantiene vivo el sueño del título en el Alcázar.', quote: 'Hemos competido.' }));
     const out = await narrate('cronica', facts);
     expect(out).toEqual({ title: 'El Montalbán sufre pero gana', body: 'Un 2-1 trabajado que mantiene vivo el sueño del título en el Alcázar.', quote: 'Hemos competido.' });
-    expect(lastBody.model).toBe('claude-opus-5-5');
-    expect(lastBody.fallbacks).toBe('default');
-    expect(lastBeta).toContain('server-side-fallback-2026-07-01');
+    expect(DEFAULT_MODEL).toBe('claude-haiku-5-5');
+    expect(lastBody.model).toBe('claude-haiku-5-5');
+    expect(lastBody.fallbacks).toBeUndefined(); // Haiku 5.5 no admite fallbacks de servidor
+    expect((lastBody.output_config as { effort?: string; format: { type: string } }).effort).toBe('low');
     expect((lastBody.output_config as { format: { type: string } }).format.type).toBe('json_schema');
     expect(JSON.stringify(lastBody.messages)).toContain('Atlético Brenia');
+  });
+
+  test('con AI_MODEL=claude-opus-5-5 se mantiene el fallback de servidor', async () => {
+    process.env.AI_MODEL = 'claude-opus-5-5';
+    try {
+      reply = () => message(JSON.stringify({ title: 'El Montalbán sufre pero gana', body: 'Un 2-1 trabajado que mantiene vivo el sueño del título en el Alcázar.', quote: '' }));
+      await narrate('cronica', { ...facts, variante: 'opus' });
+      expect(lastBody.model).toBe('claude-opus-5-5');
+      expect(lastBody.fallbacks).toBe('default');
+      expect(lastBeta).toContain('server-side-fallback-2026-07-01');
+    } finally {
+      delete process.env.AI_MODEL;
+    }
   });
 
   test('si la IA inventa datos o se niega, devuelve null (el juego usa el texto local)', async () => {

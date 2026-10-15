@@ -87,6 +87,27 @@ describe('guardado seguro', () => {
     expect(storage.getItem('mister:quarantine:career')).not.toBeNull();
   });
 
+  test('un guardado v3 (antes de las promesas) migra a v4 sin perder nada', () => {
+    const c = playMatchday(fresh()).career;
+    const v3 = structuredClone(c) as unknown as Record<string, unknown>;
+    v3.version = 3;
+    delete v3.promises; delete v3.memories; delete v3.credibility;
+    storage.setItem('mister:career', JSON.stringify({ format: 'mister-save', schema: 3, rev: 7, career: v3 }));
+    storage.setItem('mister:career:rev', '7');
+    const res = loadCareer();
+    expect(res.status).toBe('ok');
+    if (res.status !== 'ok') return;
+    expect(res.migratedFrom).toBe(3);
+    expect(res.career.version).toBe(SCHEMA);
+    expect(res.career).toMatchObject({ promises: [], memories: [], credibility: 70, md: c.md, balance: c.balance });
+    expect(res.career.results).toHaveLength(1);
+    expect(validateCareer(res.career)).toBeNull();
+    // Una promesa dañada no pasa la validación: el guardado iría a cuarentena, no se borra
+    const broken = structuredClone(res.career) as unknown as Record<string, unknown>;
+    broken.promises = [{ id: 'x', kind: 'inventada', status: 'pending' }];
+    expect(validateCareer(broken)).toMatch(/Promesa/);
+  });
+
   test('migración sin versión o desconocida falla de forma explícita', () => {
     expect(() => migrate({})).toThrow(/versión/);
     expect(() => migrate({ version: 0 })).toThrow();

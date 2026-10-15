@@ -104,6 +104,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
             if (!p) return null;
             const value = playerValue(p);
             const blocker = sellBlocker(career, p.id);
+            const vow = career.promises.find((x) => x.status === 'pending' && x.targetId === p.id && (x.kind === 'no_sell' || x.kind === 'playing_time'));
             return (
               <article key={o.id} className="panel offer">
                 <div className="offer-main click" onClick={() => setView(p.id)}>
@@ -118,10 +119,11 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                   <b>{fmtMoney(o.amount)}</b>
                   <Tag tone={o.amount >= value ? 'pos' : 'neg'}>{o.amount >= value ? `+${Math.round((o.amount / value - 1) * 100)}% sobre su valor` : `${Math.round((o.amount / value - 1) * 100)}% bajo su valor`}</Tag>
                   <span className="muted small">Expira tras la jornada {o.expiresMd - 1}</span>
+                  {vow && <Tag tone="neg">{vow.kind === 'no_sell' ? 'Prometiste no venderlo' : 'Le prometiste minutos'}</Tag>}
                 </div>
                 <div className="offer-actions">
                   <button className="btn btn-ghost" onClick={() => run((c) => rejectOffer(c, o.id))}>Rechazar</button>
-                  <button className="btn btn-primary" disabled={!!blocker} title={blocker ?? ''} onClick={() => run((c) => acceptOffer(c, o.id))}>Aceptar</button>
+                  <button className="btn btn-primary" disabled={!!blocker} title={blocker ?? ''} onClick={() => run((c) => acceptOffer(c, o.id))}>{vow ? 'Aceptar y romper la promesa' : 'Aceptar'}</button>
                 </div>
               </article>
             );

@@ -8,6 +8,7 @@ import type { Screen } from './Shell';
 import { AiBadge, Crest, FormChips, Icon, Meter, seasonLabel } from './kit';
 import { PlayerFace, Stadium } from './art';
 import { dangerMan, matchupHint } from './Matchday';
+import { PalabraBlock } from './Palabra';
 
 const NEWS_LABEL: Record<string, string> = {
   cronica: 'Crónica', mercado: 'Mercado', junta: 'Junta', vestuario: 'Vestuario', liga: 'Liga', rumor: 'Rumor',
@@ -37,6 +38,7 @@ export function Compare({ a, b, label, fmt = (v: number) => v.toFixed(0) }: { a:
 /** Lo que dice el palco según la confianza: la cita de portada cuando la noticia no trae una. */
 function boardQuote(c: Career, club: string): { text: string; by: string } {
   const conf = c.board.confidence;
+  if (c.credibility < 50) return { text: 'En esta casa la palabra se cumple. El míster lo sabe y lo sabrá.', by: `Presidencia del ${club}` };
   const text = conf >= 70 ? 'El proyecto va en la dirección correcta. El míster tiene toda nuestra confianza.'
     : conf >= 45 ? 'Confiamos en el trabajo del cuerpo técnico, pero el objetivo no se negocia.'
       : conf >= 30 ? 'Los resultados tienen que llegar ya. La paciencia de esta casa tiene un límite.'
@@ -206,6 +208,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
             <div><dt>Moral del vestuario</dt><dd>{morale}</dd><Meter value={morale} tone="auto" /></div>
             <div><dt>Nivel del once</dt><dd>{myIdx.overall.toFixed(1)}</dd><Meter value={myIdx.overall - 50} max={35} tone="green" /></div>
           </dl>
+          <PalabraBlock career={career} />
           {CLUB_TRAIT[me.id] && <p className="pt-trait">{CLUB_TRAIT[me.id]}</p>}
           {injured > 0 && <p className="small neg"><Icon name="cross" size={12} /> {injured} {injured === 1 ? 'baja' : 'bajas'} en la plantilla</p>}
         </section>
