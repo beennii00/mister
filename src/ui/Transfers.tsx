@@ -3,11 +3,12 @@ import type { Career, Position } from '../game/types';
 import { POSITION_LABEL, playerValue, roundMoney } from '../game/data';
 import { userClub } from '../game/league';
 import { fmtMoney, wageBill } from '../game/common';
-import { MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
+import { HAGGLE_DISCOUNT, MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
 import type { Act } from '../App';
 import { PlayerSheet } from './Squad';
 import { Negotiation } from './Negotiation';
 import { Icon, Nat, Ovr, Tag } from './kit';
+import { PlayerFace, identityFor } from './art';
 
 type Tab = 'mercado' | 'ofertas' | 'vender' | 'movimientos';
 
@@ -52,38 +53,36 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
           <div className="market-grid">
             {market.length === 0 && <div className="empty">No hay jugadores para ese puesto ahora mismo.</div>}
             {market.map((m) => {
-              const afford = career.balance >= m.price;
-              const haggle = roundMoney(m.price * 0.85);
+              // Lo mínimo para sentarse: el precio con rebaja, o el precio entero si ya no hay regateo
+              const floor = m.hardened ? m.price : roundMoney(m.price * (1 - HAGGLE_DISCOUNT));
+              const afford = career.balance >= floor;
               const delta = m.ovr - ref;
+              const seller = identityFor(m.fromClub, career.clubs);
               return (
                 <article key={m.id} className={`mcard ${afford ? '' : 'poor'}`}>
                   <header onClick={() => setView(m.id)} className="click">
-                    <Ovr value={m.ovr} />
+                    <span className="mcard-face"><PlayerFace p={m} club={seller} size={52} /></span>
                     <div className="mcard-id">
                       <b>{m.name}</b>
-                      <span><Nat code={m.nat} /> {POSITION_LABEL[m.pos]} · {m.age} años</span>
+                      <span><Nat code={m.nat} /> {m.pos} · {m.age} años · pot {m.pot}</span>
+                      <span className="mcard-from">{m.fromClub}</span>
                     </div>
-                    <div className="mcard-pot"><span>POT</span><b>{m.pot}</b></div>
+                    <Ovr value={m.ovr} />
                   </header>
                   <div className="mcard-tags">
-                    {m.star && <Tag tone="gold">Fichaje estrella</Tag>}
-                    {m.hardened && <Tag tone="neg">Sin rebajas · +20%</Tag>}
+                    {m.star && <Tag tone="gold">Estrella</Tag>}
+                    {m.hardened && <Tag tone="neg">Sin rebajas</Tag>}
                     {m.age <= 20 && m.pot - m.ovr >= 10 && <Tag tone="pos">Promesa</Tag>}
-                    {m.age >= 31 && <Tag>Veterano</Tag>}
                     {m.price < playerValue(m) && <Tag tone="gold">Ganga</Tag>}
-                    <Tag tone={delta >= 3 ? 'pos' : delta <= -5 ? 'neg' : 'neu'}>{delta >= 3 ? 'Mejora el once' : delta >= -2 ? 'Nivel de titular' : 'Fondo de armario'}</Tag>
+                    {delta >= 3 && <Tag tone="pos">Mejora el once</Tag>}
                   </div>
                   <dl className="mcard-money">
-                    <div><dt>Procedencia</dt><dd>{m.fromClub}</dd></div>
-                    <div><dt>Precio</dt><dd><b>{fmtMoney(m.price)}</b></dd></div>
-                    <div><dt>Salario pedido</dt><dd>{fmtMoney(m.wageDemand)}/año</dd></div>
+                    <div><dt>Traspaso</dt><dd>{fmtMoney(m.price)}</dd></div>
+                    <div><dt>Salario</dt><dd>{fmtMoney(m.wageDemand)}<small>/año</small></dd></div>
                   </dl>
-                  <div className="mcard-actions">
-                    <button className="btn btn-ghost" disabled={career.balance < haggle || !!m.hardened} onClick={() => setDeal(m.id)} title={m.hardened ? 'El club vendedor ya no negocia: el precio subió un 20%.' : 'Sentarse a negociar una rebaja del 15%.'}>
-                      {m.hardened ? 'Sin rebajas' : <>Negociar {fmtMoney(haggle)}</>}
-                    </button>
-                    <button className="btn btn-primary" disabled={!afford} onClick={() => setDeal(m.id)}>{afford ? 'Fichar' : 'Sin fondos'}</button>
-                  </div>
+                  <button className="btn btn-primary btn-block" disabled={!afford} onClick={() => setDeal(m.id)}>
+                    {afford ? <>Negociar fichaje · {fmtMoney(m.price)}</> : 'Sin fondos'}
+                  </button>
                 </article>
               );
             })}

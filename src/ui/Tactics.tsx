@@ -5,10 +5,9 @@ import { club as clubOf, nextFixture, userClub } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, positionFit, teamIndex } from '../game/team';
 import { ensureLineup } from '../game/common';
 import { activePromises, countdown } from '../game/promises';
-import { Compare, idxFor } from './Dashboard';
 import { dangerMan, matchupHint } from './Matchday';
 import { PlayerFace } from './art';
-import { Crest, FitTag, Icon, Meter, Nat, Ovr, StatusIcons } from './kit';
+import { Crest, FitTag, Icon, Ovr, StatusIcons } from './kit';
 
 const fitnessTone = (v: number) => (v < 65 ? 'red' : v < 80 ? 'amber' : 'ok');
 
@@ -20,7 +19,6 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
   const idx = teamIndex(xi, club.formation);
   const fx = nextFixture(career);
   const opp = fx ? clubOf(career, fx.home === career.clubId ? fx.away : fx.home) : null;
-  const oppIdx = opp ? idxFor(career, opp) : null;
   const danger = opp ? dangerMan(opp) : undefined;
   const hint = opp ? matchupHint(club.approach, opp.style) : null;
   // Promesas de minutos en curso: que no se te olvide alinearlos
@@ -79,14 +77,12 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
         </div>
         <div className="tac-block">
           <span className="label">Planteamiento</span>
-          <div className="approach-grid">
+          <div className="seg seg-2x2" role="radiogroup" aria-label="Planteamiento">
             {(Object.keys(APPROACHES) as Approach[]).map((a) => (
-              <button key={a} className={`approach ${club.approach === a ? 'on' : ''}`} onClick={() => setApproach(a)} aria-pressed={club.approach === a}>
-                <b>{APPROACHES[a].label}</b>
-                <span>{APPROACHES[a].desc}</span>
-              </button>
+              <button key={a} role="radio" aria-checked={club.approach === a} className={club.approach === a ? 'on' : ''} onClick={() => setApproach(a)}>{APPROACHES[a].label}</button>
             ))}
           </div>
+          <p className="folder-note">{APPROACHES[club.approach].desc}</p>
         </div>
         {opp && hint && (
           <div className="folder-rival">
@@ -146,32 +142,21 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
       </section>
 
       <section className="panel tac-side">
-        <div className="tac-strength">
-          <div className="ts-overall"><span>Nivel del once</span><b>{idx.overall.toFixed(1)}</b></div>
-          <div className="ts-row"><span>Ataque</span><b>{idx.atk.toFixed(1)}</b><Meter value={idx.atk - 50} max={35} tone="green" /></div>
-          <div className="ts-row"><span>Medio</span><b>{idx.mid.toFixed(1)}</b><Meter value={idx.mid - 50} max={35} tone="green" /></div>
-          <div className="ts-row"><span>Defensa</span><b>{idx.def.toFixed(1)}</b><Meter value={idx.def - 50} max={35} tone="green" /></div>
-          {opp && oppIdx && (
-            <div className="ts-vs">
-              <span className="label">Frente al {opp.name}</span>
-              <Compare label="Ataque" a={idx.atk} b={oppIdx.atk} />
-              <Compare label="Medio" a={idx.mid} b={oppIdx.mid} />
-              <Compare label="Defensa" a={idx.def} b={oppIdx.def} />
-            </div>
-          )}
-          <button className="btn btn-ghost btn-block" onClick={best}><Icon name="bolt" size={15} /> Mejor once automático</button>
+        <div className="ts-overall">
+          <span>Nivel del once<b>{idx.overall.toFixed(1)}</b></span>
+          <button className="btn btn-ghost btn-sm" onClick={best}><Icon name="bolt" size={14} /> Mejor once</button>
         </div>
         <div className="cand">
           <span className="label">{slotPos ? `Suplentes para ${POSITION_LABEL[slotPos].toLowerCase()}` : 'Banquillo'}</span>
           {slotPos && occupant && <p className="muted small">Sale <b>{occupant.name}</b> (rinde {Math.round(effRating(occupant, slotPos))} en {slotPos}).</p>}
-          {!slotPos && <p className="muted small">Toca una posición del campo para ver quién puede jugarla.</p>}
           <ul aria-label="Suplentes disponibles">
             {bench.length === 0 && <li className="muted small">No hay suplentes disponibles.</li>}
             {bench.map((p) => (
               <li key={p.id}>
                 <button disabled={!slotPos} onClick={() => assign(p.id)}>
-                  <span className="pos-chip">{p.pos}</span>
-                  <span className="cand-name">{p.name}{promised.has(p.id) && <span className="cand-vow" title="Le prometiste minutos"> ✎ promesa</span>}<small>{slotPos ? <FitTag pos={p.pos} slot={slotPos} /> : <Nat code={p.nat} />} media {p.ovr} · {p.age} años · físico {p.fitness}%</small></span>
+                  <PlayerFace p={p} club={club} size={30} />
+                  <span className="cand-name">{p.name}<small><span className="pos-chip">{p.pos}</span>{slotPos && <FitTag pos={p.pos} slot={slotPos} compact />}{promised.has(p.id) && <span className="cand-vow" title="Le prometiste minutos">✎ promesa</span>}</small></span>
+                  <span className={`cand-fit tk-${fitnessTone(p.fitness)}`} title={`Físico ${p.fitness}%`}><i style={{ width: `${p.fitness}%` }} /></span>
                   <span className="cand-eff"><Ovr value={score(p)} size="sm" label={slotPos ? `Rendimiento en ${slotPos}` : 'Media'} /></span>
                 </button>
               </li>
@@ -184,8 +169,9 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
                 {unavailable.map((p) => (
                   <li key={p.id}>
                     <button disabled className="is-off">
-                      <span className="pos-chip">{p.pos}</span>
+                      <PlayerFace p={p} club={club} size={30} />
                       <span className="cand-name">{p.name} <StatusIcons p={p} /><small>{p.out?.kind === 'lesion' ? `Lesionado · ${p.out.matches} partido${p.out.matches === 1 ? '' : 's'}` : 'Sancionado'}</small></span>
+                      <span />
                       <span className="cand-eff"><Ovr value={p.ovr} size="sm" /></span>
                     </button>
                   </li>
@@ -200,8 +186,9 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
                 {swaps.map(({ p, j }) => (
                   <li key={p.id}>
                     <button onClick={() => assign(p.id)}>
-                      <span className="pos-chip">{slots[j].pos}</span>
-                      <span className="cand-name">{p.name}<small><FitTag pos={p.pos} slot={slotPos} /> {occupant.name} pasaría a {slots[j].pos} ({posPenalty(occupant.pos, slots[j].pos) ? `−${posPenalty(occupant.pos, slots[j].pos)}` : 'natural'})</small></span>
+                      <PlayerFace p={p} club={club} size={30} />
+                      <span className="cand-name">{p.name}<small><span className="pos-chip">{slots[j].pos}</span><FitTag pos={p.pos} slot={slotPos} compact /> {occupant.name} pasaría a {slots[j].pos} ({posPenalty(occupant.pos, slots[j].pos) ? `−${posPenalty(occupant.pos, slots[j].pos)}` : 'natural'})</small></span>
+                      <span />
                       <span className="cand-eff"><Ovr value={score(p)} size="sm" /></span>
                     </button>
                   </li>

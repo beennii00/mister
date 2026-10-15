@@ -18,7 +18,7 @@ export function PerkShop({ meta, setMeta, notify, note }: { meta: Meta; setMeta:
               <span>{p.desc}</span>
             </div>
             {owned ? <Tag tone="pos">Activa</Tag> : (
-              <button className="btn btn-ghost btn-sm" disabled={pts < p.cost} onClick={() => { setMeta((m) => ({ ...m, spent: m.spent + p.cost, perks: [...m.perks, p.id] })); notify?.(`Ventaja desbloqueada: ${p.name}`, 'gold'); }}>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={pts < p.cost} onClick={() => { setMeta((m) => ({ ...m, spent: m.spent + p.cost, perks: [...m.perks, p.id] })); notify?.(`Ventaja desbloqueada: ${p.name}`, 'gold'); }}>
                 {p.cost} pts
               </button>
             )}
