@@ -1,13 +1,26 @@
 // Versionado del estado de la carrera: migraciones puras y validación estructural.
 // Regla: un guardado nunca se descarta en silencio. Si no se puede migrar o validar, se pone en cuarentena.
 import type { Career } from './types';
-import { HOME_ADV, STYLE } from './data';
+import { CLUBS, DIFFICULTY, HOME_ADV, STYLE, makeClub } from './data';
+import { computeTable, makeFixtures } from './league';
+import { makeRng, type Rng } from './rng';
 
-export const SCHEMA = 4;
+export const SCHEMA = 5;
 
 type Raw = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const APPROACH_IDS = ['defensivo', 'equilibrado', 'ofensivo', 'contragolpe'];
+
+/** Marcador verosímil (Poisson) para rellenar jornadas ya disputadas de una división que no existía. */
+function quickScore(rng: Rng): { hg: number; ag: number } {
+  const goals = (lambda: number) => {
+    let k = 0, p = Math.exp(-lambda), sum = p;
+    const u = rng.next();
+    while (u > sum && k < 9) { k++; p *= lambda / k; sum += p; }
+    return k;
+  };
+  return { hg: goals(1.35), ag: goals(1.1) };
+}
 
 /** Cada entrada transforma un guardado de la versión N a la N+1. */
 const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
@@ -35,6 +48,38 @@ const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
     memories: Array.isArray(c.memories) ? c.memories : [],
     credibility: typeof c.credibility === 'number' ? c.credibility : 70,
   }),
+  // v5: dos divisiones, Copa Meridional y Copa Continental. La 2ª se crea con los clubes que no están en
+  // la liga y con resultados para las jornadas ya jugadas; los cuadros de copa empiezan la temporada siguiente.
+  4: (c) => {
+    const clubs: Raw[] = (c.clubs ?? []).map((cl: Raw) => ({ ...cl, division: cl.division === 2 ? 2 : 1 }));
+    let fixtures: Raw[] = Array.isArray(c.fixtures) ? c.fixtures : [];
+    let second: string[] = clubs.filter((cl) => cl.division === 2).map((cl) => cl.id);
+    if (!second.length) {
+      const rng = makeRng((Number(c.seed) ^ 0x5eed5) >>> 0);
+      const present = new Set(clubs.map((cl) => cl.id));
+      const offset = DIFFICULTY[c.difficulty as keyof typeof DIFFICULTY]?.ai ?? 0;
+      const created = CLUBS.filter((pr) => !present.has(pr.id)).slice(0, clubs.length).map((pr) => ({ ...makeClub(rng, pr.id, offset), division: 2 }));
+      clubs.push(...created);
+      second = created.map((cl) => cl.id);
+      const played = c.phase === 'season' ? Number(c.md) - 1 : Infinity;
+      const f2 = makeFixtures(second, rng, Number(c.season)).map((f) => (f.md <= played ? { ...f, result: quickScore(rng) } : f));
+      fixtures = [...fixtures, ...f2].sort((a, b) => a.md - b.md);
+    }
+    const rest = { ...c };
+    delete rest.reserveClubs; // la 2ª ya es una división de verdad
+    const promoted = computeTable(second, fixtures as Career['fixtures']).slice(0, 2).map((r) => r.clubId);
+    return {
+      ...rest,
+      version: 5,
+      clubs,
+      fixtures,
+      guests: Array.isArray(c.guests) ? c.guests : [],
+      cups: Array.isArray(c.cups) ? c.cups : [],
+      stats: { cups: 0, euroTitles: 0, promotions: 0, ...c.stats },
+      mods: { cupBonus: 0, ...c.mods },
+      ...(c.pendingSeason ? { pendingSeason: { division: 1, promoted, ...c.pendingSeason } } : {}),
+    };
+  },
 };
 
 export function migrate(raw: Raw): { career: Career; from: number } {
@@ -60,6 +105,10 @@ export function validateCareer(c: unknown): string | null {
   if (!['season', 'season_end', 'fired'].includes(k.phase)) return 'Fase de carrera desconocida';
   for (const f of ['season', 'md', 'balance', 'year', 'seed', 'fans']) if (!num(k[f])) return `Valor no numérico en «${f}»`;
   if (!Array.isArray(k.clubs) || k.clubs.length < 4) return 'La liga está incompleta';
+  if (k.clubs.some((cl: Raw) => cl?.division !== 1 && cl?.division !== 2)) return 'Club sin división';
+  if (!Array.isArray(k.guests) || !Array.isArray(k.cups)) return 'Faltan los cuadros de copa';
+  for (const g of k.guests) if (!Array.isArray(g?.squad) || typeof g?.id !== 'string') return 'Rival europeo dañado';
+  for (const cup of k.cups) if (!['copa', 'europa'].includes(cup?.id) || !Array.isArray(cup?.rounds) || cup.rounds.some((r: Raw) => !Array.isArray(r?.ties) || !num(r?.md))) return 'Cuadro de copa dañado';
   const me = k.clubs.find((x: Raw) => x?.id === k.clubId);
   if (!me) return 'No se encuentra el club del usuario';
   for (const cl of k.clubs) {

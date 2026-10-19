@@ -50,12 +50,20 @@ Restart `npm run dev`. The sidebar shows **Narrativa IA activa** when it's on.
 
 Cache hits and requests already in flight don't spend model budget. Token usage per call is logged to the server console. The limits live in process memory, so they reset on restart and aren't shared between instances (a multi-instance deployment needs a shared store).
 
+## Competitions
+
+- **Two divisions.** The Liga Meridional has a Primera and a Segunda of ten clubs each, played on the same 18 matchdays. The bottom two of Primera go down and the top two of Segunda go up, keeping their squads. Being relegated is no longer an automatic sacking: the board keeps you if its confidence stays above the sacking threshold. Atlético Salinas starts in Segunda with a promotion target («Operación Ascenso»).
+- **Copa Meridional.** All twenty clubs, single-leg ties: a preliminary round for the eight weakest, then round of 16, quarters, semis and a neutral-venue final. Draws go to penalties.
+- **Copa Continental.** Finishing in Primera's top four (or starting with Real Montalbán) earns a place against seven foreign clubs (76-84 average): quarters, semis and final.
+- Cup ties are played midweek, before the league matchday with the same number, with the same preview, halftime and final screens. The league matchday only advances with the league match. Rounds the user is not in are simulated on their matchday. Each round won pays a prize; winning a cup moves the board and the fans.
+
 ## Saves
 
 - The career is saved to `localStorage` after every action, in a versioned envelope (`src/game/save.ts`) with explicit migrations (`src/game/migrations.ts`). Old v1 saves are migrated and the original key is left untouched.
 - An unreadable or newer-version save is never deleted: a copy goes to quarantine and a recovery screen offers download, backup restore or import.
 - A revision counter stops a stale tab from overwriting newer progress. The stale tab stops saving and offers to load the latest version.
 - A match paused at halftime is part of the save: reloading the page returns to the halftime decision, never to a new kickoff.
+- Schema v5 (two divisions and cups): a v4 save gets a Segunda built from the clubs outside the league, with plausible results for the matchdays already played; cup draws start the following season.
 - Starting a new career asks for confirmation and keeps a backup that the start screen can restore. Saves can be exported and imported as JSON.
 
 ## Architecture
@@ -65,18 +73,19 @@ src/game/      pure TypeScript engine, no UI
   types.ts       domain model (Player, Club, Fixture, MatchResult, LiveMatch, Career, GameEvent…)
   sim.ts         minute-by-minute match engine, resumable at halftime (approach matchups, late fade, subs, team talks)
   team.ts        formations, approaches and matchups, positional penalties, team strength, auto-lineup
-  league.ts      fixtures (double round robin), table (always derived from results)
+  league.ts      fixtures per division, tables (always derived from results), next match (cup tie or league), objectives per division
+  cups.ts        cup brackets: draws, rounds, penalties, prizes and the user's run
   career.ts      career creation, kickoff/resume of the user's match, quick sim, matchday consequences
   season.ts      end of season, development, contracts, AI transfer windows, objectives, youth intake
   transfers.ts   market generation, buy/haggle/sell, incoming offers, renewals
-  events.ts      12 decision events; choices are re-validated live and change real state
+  events.ts      25 decision events (dressing room, board and money, press and referees, cups); choices are re-validated live and change real state
   progression.ts season challenges, achievements, legacy perks
   narrative.ts   local contextual narrator (fallback)
   migrations.ts  save schema, migrations and structural validation
   save.ts        localStorage persistence, quarantine, backup, revision check, meta
 src/ui/        React screens (+ ErrorBoundary, recovery screen)
   art.tsx        deterministic pixel art: portraits, crests, kits, stadium, top-down pitch, trading card
-src/styles.css design tokens: paper/ink palette by default, night palette scoped to .matchday
+src/styles.css design tokens: night palette everywhere; paper and ink only for printed objects (.cromo, .npc)
 server/        Express: /api/status, /api/narrative (Claude) with limits, serves the client
 tests/         vitest
 scripts/       balance.ts (balance report), fastforward.ts (prints an advanced save as JSON)

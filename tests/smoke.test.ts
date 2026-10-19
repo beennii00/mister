@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { createCareer, playMatchday } from '../src/game/career';
 import { availableChoices, resolveEvent } from '../src/game/events';
 import { startNextSeason, expiringPlayers } from '../src/game/season';
-import { table, userClub } from '../src/game/league';
+import { table, totalMatchdays, userClub } from '../src/game/league';
 
 test('humo: 3 temporadas con cada club y varias semillas sin estados rotos', { timeout: 60_000 }, () => {
   for (const clubId of ['montalban', 'puertoclaro', 'sierranegra']) {
@@ -15,7 +15,7 @@ test('humo: 3 temporadas con cada club y varias semillas sin estados rotos', { t
           expect(c.lineup.filter(Boolean)).toHaveLength(11);
           expect(Number.isFinite(c.balance)).toBe(true);
         }
-        if (c.phase === 'season_end') expect(table(c).every((r) => r.p === (c.clubs.length - 1) * 2)).toBe(true);
+        if (c.phase === 'season_end') expect(table(c).every((r) => r.p === totalMatchdays(c))).toBe(true);
         else expect(c.firedReason).toBeTruthy(); // destitución a mitad de temporada: estado válido
         if (c.phase === 'season_end') c = startNextSeason(c, expiringPlayers(c).map((p) => p.id));
       }

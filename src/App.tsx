@@ -243,7 +243,7 @@ export default function App() {
   else if (career.phase === 'season_end') base = <SeasonEnd career={career} onNext={(ids) => { update((c) => startNextSeason(c, ids)); setScreen('inicio'); notify('¡Arranca la nueva temporada!', 'pos'); }} />;
   else {
     const page = {
-      inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} ai={ai} />,
+      inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} />,
       plantilla: <Squad career={career} act={act} go={setScreen} />,
       tacticas: <Tactics career={career} mutate={mutate} />,
       fichajes: <Transfers career={career} act={act} />,
@@ -252,7 +252,7 @@ export default function App() {
       logros: <Achievements career={career} meta={meta} setMeta={setMeta} notify={notify} />,
     }[screen];
     base = (
-      <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onAbandon={() => setConfirmNew(true)}>
+      <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onAbandon={() => setConfirmNew(true)} ai={ai}>
         {page}
       </Shell>
     );

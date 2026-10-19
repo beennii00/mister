@@ -7,7 +7,7 @@ import { HAGGLE_DISCOUNT, MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rej
 import type { Act } from '../App';
 import { PlayerSheet } from './Squad';
 import { Negotiation } from './Negotiation';
-import { Icon, Nat, Ovr, Tag } from './kit';
+import { Nat, Ovr, Tag } from './kit';
 import { PlayerFace, identityFor } from './art';
 
 type Tab = 'mercado' | 'ofertas' | 'vender' | 'movimientos';
@@ -28,7 +28,6 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
   return (
     <div className="page">
       <div className="page-strip">
-        <div><span>Caja disponible</span><b className={career.balance < 0 ? 'neg' : 'pos'}>{fmtMoney(career.balance)}</b></div>
         <div><span>Masa salarial</span><b>{fmtMoney(wageBill(career))}/año</b></div>
         <div><span>Plantilla</span><b>{club.squad.length}/{MAX_SQUAD}</b></div>
         <div><span>Referencia del once</span><b>{ref} MED</b></div>
@@ -48,7 +47,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
             {(['ALL', 'POR', 'DFC', 'LAT', 'MCD', 'MC', 'MCO', 'EXT', 'DC'] as const).map((p) => (
               <button key={p} className={`chip ${filter === p ? 'on' : ''}`} onClick={() => setFilter(p)}>{p === 'ALL' ? 'Todos' : p}</button>
             ))}
-            <span className="muted small chips-note">El mercado se renueva cada 6 jornadas.</span>
+            <span className="muted small chips-note">Se renueva cada 6 jornadas</span>
           </div>
           <div className="market-grid">
             {market.length === 0 && <div className="empty">No hay jugadores para ese puesto ahora mismo.</div>}
@@ -76,13 +75,8 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                     {m.price < playerValue(m) && <Tag tone="gold">Ganga</Tag>}
                     {delta >= 3 && <Tag tone="pos">Mejora el once</Tag>}
                   </div>
-                  <dl className="mcard-money">
-                    <div><dt>Traspaso</dt><dd>{fmtMoney(m.price)}</dd></div>
-                    <div><dt>Salario</dt><dd>{fmtMoney(m.wageDemand)}<small>/año</small></dd></div>
-                  </dl>
-                  <button className="btn btn-primary btn-block" disabled={!afford} onClick={() => setDeal(m.id)}>
-                    {afford ? <>Negociar fichaje · {fmtMoney(m.price)}</> : 'Sin fondos'}
-                  </button>
+                  <p className="mcard-price" title="Traspaso · salario que pide"><b>{fmtMoney(m.price)}</b> · {fmtMoney(m.wageDemand)}/año</p>
+                  <button className="btn btn-primary btn-block" disabled={!afford} onClick={() => setDeal(m.id)}>{afford ? 'Negociar' : 'Sin fondos'}</button>
                 </article>
               );
             })}
@@ -171,7 +165,6 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
       )}
       {deal && <Negotiation career={career} playerId={deal} act={act} onClose={() => setDeal(null)} />}
       {viewed && <PlayerSheet career={career} p={viewed} onClose={() => setView(null)} act={(op) => { const r = run(op); setView(null); return r; }} />}
-      <p className="muted small foot-note"><Icon name="alert" size={12} /> Los salarios se pagan cada jornada: cada fichaje pesa en la caja durante toda la temporada.</p>
     </div>
   );
 }

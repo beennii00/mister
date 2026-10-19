@@ -79,8 +79,11 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
                             {club.captainId === p.id && <span className="cap" title="Capitán">C</span>}
                             <StatusIcons p={p} />
                           </span>
-                          <span className="af-row"><span>Moral</span><Meter value={p.morale} tone="auto" compact /><b>{p.morale}</b></span>
-                          <span className="af-row"><span>Contrato</span><b className={p.contract <= 1 ? 'neg' : ''}>{p.contract} {p.contract === 1 ? 'año' : 'años'}</b></span>
+                          <span className="af-row af-stats">
+                            <span title={`Moral ${p.morale}/100`}><Icon name="heart" size={12} /><Meter value={p.morale} tone="auto" compact /><b>{p.morale}</b></span>
+                            <span title={`Contrato: ${p.contract} ${p.contract === 1 ? 'año' : 'años'}`} className={p.contract <= 1 ? 'neg' : ''}><Icon name="doc" size={12} /><b>{p.contract}a</b></span>
+                            <span title={`Físico ${p.fitness}%`}><Icon name="pulse" size={12} /><b>{p.fitness}%</b></span>
+                          </span>
                           <BondNote career={career} playerId={p.id} />
                         </span>
                       } />

@@ -1,22 +1,24 @@
-import type { Approach, Club, ClubIdentity, Formation, Personality, Player, Position } from './types';
+import type { Approach, Club, ClubIdentity, Division, Formation, Personality, Player, Position } from './types';
 import { clamp, type Rng } from './rng';
 
 export const LEAGUE_NAME = 'Liga Meridional';
+export const DIVISION_NAME: Record<Division, string> = { 1: 'Primera', 2: 'Segunda' };
 
 export interface Playable {
   tier: 'grande' | 'medio' | 'modesto';
   tagline: string;
   story: string;
-  financesLabel: string;
   budget: number;
   sponsor: number;   // € por temporada
   tv: number;        // € por temporada
   gate: number;      // € por partido en casa
   bonus: number;     // prima por cumplir objetivo
   objective: number; // posición objetivo
+  europe?: boolean;  // empieza la carrera clasificado para la Copa Continental
 }
 
 export interface ClubProfile extends ClubIdentity {
+  division?: Division; // división de origen (por defecto 1ª)
   base: number;
   formation: Formation;
   playable?: Playable;
@@ -29,8 +31,7 @@ export const CLUBS: ClubProfile[] = [
     playable: {
       tier: 'grande', tagline: 'El gigante dormido',
       story: 'Catorce ligas en las vitrinas y una década sin levantar ninguna. El Alcázar exige títulos y la junta ha abierto el talonario. Aquí no basta con competir: hay que ganar.',
-      financesLabel: 'Holgadas, masa salarial alta',
-      budget: 38_000_000, sponsor: 7_500_000, tv: 10_000_000, gate: 720_000, bonus: 6_000_000, objective: 1,
+      budget: 38_000_000, sponsor: 7_500_000, tv: 10_000_000, gate: 720_000, bonus: 6_000_000, objective: 1, europe: true,
     },
   },
   {
@@ -39,7 +40,6 @@ export const CLUBS: ClubProfile[] = [
     playable: {
       tier: 'medio', tagline: 'La cantera del puerto',
       story: 'Club obrero de una ciudad portuaria, famoso por su academia. Vende talento cada verano para sobrevivir, pero la grada de La Dársena sueña con volver a Europa.',
-      financesLabel: 'Equilibradas, depende de vender',
       budget: 15_000_000, sponsor: 3_200_000, tv: 5_400_000, gate: 330_000, bonus: 3_000_000, objective: 4,
     },
   },
@@ -49,7 +49,6 @@ export const CLUBS: ClubProfile[] = [
     playable: {
       tier: 'modesto', tagline: 'El recién ascendido',
       story: 'Un pueblo de montaña con nieve en las gradas. Recién ascendido tras cuarenta años en el barro regional, con deudas y un vestuario de supervivientes. Cada punto vale oro.',
-      financesLabel: 'Ajustadas, cada euro cuenta',
       budget: 6_500_000, sponsor: 1_100_000, tv: 3_200_000, gate: 110_000, bonus: 1_500_000, objective: 8,
     },
   },
@@ -60,10 +59,25 @@ export const CLUBS: ClubProfile[] = [
   { id: 'oriana', name: 'Real Oriana', short: 'ROR', city: 'Oriana', stadium: 'La Ribera', founded: 1911, colors: ['#f1f1ee', '#1d4e89'], pattern: 'cross', base: 66, formation: '4-2-3-1' },
   { id: 'fuenteroja', name: 'CD Fuenteroja', short: 'CFR', city: 'Fuenteroja', stadium: 'El Manantial', founded: 1952, colors: ['#a3201f', '#f1dfb8'], pattern: 'quarters', base: 63, formation: '5-3-2' },
   { id: 'calatrava', name: 'Inter Calatrava', short: 'ICA', city: 'Calatrava', stadium: 'Campo del Castillo', founded: 1960, colors: ['#0c3c57', '#ffa62b'], pattern: 'sash', base: 61, formation: '4-4-2' },
-  // Clubes de Segunda que pueden ascender
-  { id: 'alcores', name: 'Club Alcores', short: 'ALC', city: 'Los Alcores', stadium: 'La Vega', founded: 1944, colors: ['#2a7ab0', '#ffffff'], pattern: 'halves', base: 63, formation: '4-4-2' },
-  { id: 'mirabel', name: 'SD Mirabel', short: 'SDM', city: 'Mirabel', stadium: 'El Olivar', founded: 1957, colors: ['#3d5a1e', '#e8d9a0'], pattern: 'hoops', base: 62, formation: '4-3-3' },
-  { id: 'tormes', name: 'UD Riberas del Tormes', short: 'URT', city: 'Riberas', stadium: 'El Puente', founded: 1939, colors: ['#e2e2e2', '#8a1538'], pattern: 'sash', base: 63, formation: '4-2-3-1' },
+  // ——— Segunda División ———
+  {
+    id: 'salinas', division: 2, name: 'Atlético Salinas', short: 'ATS', city: 'Salinas del Cabo', stadium: 'El Salitral', founded: 1929,
+    colors: ['#e05a1c', '#1b2a4a'], pattern: 'stripes', base: 63, formation: '4-3-3',
+    playable: {
+      tier: 'modesto', tagline: 'Operación Ascenso',
+      story: 'Doce años en Segunda y una afición que no se rinde. La junta quiere volver a Primera ya, con poco dinero y mucho orgullo.',
+      budget: 5_000_000, sponsor: 1_000_000, tv: 1_800_000, gate: 80_000, bonus: 1_500_000, objective: 2,
+    },
+  },
+  { id: 'alcores', division: 2, name: 'Club Alcores', short: 'ALC', city: 'Los Alcores', stadium: 'La Vega', founded: 1944, colors: ['#2a7ab0', '#ffffff'], pattern: 'halves', base: 63, formation: '4-4-2' },
+  { id: 'mirabel', division: 2, name: 'SD Mirabel', short: 'SDM', city: 'Mirabel', stadium: 'El Olivar', founded: 1957, colors: ['#3d5a1e', '#e8d9a0'], pattern: 'hoops', base: 62, formation: '4-3-3' },
+  { id: 'tormes', division: 2, name: 'UD Riberas del Tormes', short: 'URT', city: 'Riberas', stadium: 'El Puente', founded: 1939, colors: ['#e2e2e2', '#8a1538'], pattern: 'sash', base: 63, formation: '4-2-3-1' },
+  { id: 'vegarrubia', division: 2, name: 'Real Vegarrubia', short: 'RVG', city: 'Vegarrubia', stadium: 'Los Sauces', founded: 1934, colors: ['#2d6a4f', '#f4e9c8'], pattern: 'hoops', base: 64, formation: '4-4-2' },
+  { id: 'puebla', division: 2, name: 'CD Puebla de Arenas', short: 'CPA', city: 'Puebla de Arenas', stadium: 'El Arenal', founded: 1950, colors: ['#c9a227', '#2b2b2b'], pattern: 'stripes', base: 60, formation: '4-3-3' },
+  { id: 'altamar', division: 2, name: 'UD Altamar', short: 'UDA', city: 'Altamar', stadium: 'Faro Viejo', founded: 1947, colors: ['#1f6f8b', '#ffffff'], pattern: 'sash', base: 61, formation: '4-2-3-1' },
+  { id: 'cardenal', division: 2, name: 'Deportivo Cardenal', short: 'DCA', city: 'Cardenal', stadium: 'San Rufo', founded: 1926, colors: ['#8c1c13', '#e9d8a6'], pattern: 'chevron', base: 59, formation: '5-3-2' },
+  { id: 'valdeforja', division: 2, name: 'SD Valdeforja', short: 'SDV', city: 'Valdeforja', stadium: 'La Fragua', founded: 1962, colors: ['#3a3a3a', '#e85d04'], pattern: 'quarters', base: 58, formation: '4-4-2' },
+  { id: 'robledal', division: 2, name: 'CF Robledal', short: 'RBL', city: 'Robledal', stadium: 'El Robledal', founded: 1955, colors: ['#4f772d', '#f2e8cf'], pattern: 'cross', base: 62, formation: '4-3-3' },
 ];
 
 export const PLAYABLE = CLUBS.filter((c) => c.playable);
@@ -72,6 +86,7 @@ export const PLAYABLE = CLUBS.filter((c) => c.playable);
 export const STYLE: Record<string, Approach> = {
   albaran: 'ofensivo', valdeluz: 'equilibrado', brenia: 'contragolpe', olmedo: 'equilibrado', oriana: 'ofensivo',
   fuenteroja: 'defensivo', calatrava: 'contragolpe', alcores: 'defensivo', mirabel: 'ofensivo', tormes: 'equilibrado',
+  vegarrubia: 'equilibrado', puebla: 'ofensivo', altamar: 'contragolpe', cardenal: 'defensivo', valdeforja: 'equilibrado', robledal: 'ofensivo',
 };
 /** Rasgos de estadio: ventaja de local distinta de la normal (1.1). */
 export const HOME_ADV: Record<string, number> = { sierranegra: 1.2, montalban: 1.13 };
@@ -81,8 +96,21 @@ export const CLUB_TRAIT: Record<string, string> = {
   puertoclaro: 'La Dársena: la cantera del puerto produce mejores promesas cada verano.',
 };
 export const INITIAL_LEAGUE = ['montalban', 'puertoclaro', 'sierranegra', 'albaran', 'valdeluz', 'brenia', 'olmedo', 'oriana', 'fuenteroja', 'calatrava'];
-export const RESERVE = ['alcores', 'mirabel', 'tormes'];
+export const SECOND_DIVISION = CLUBS.filter((c) => c.division === 2).map((c) => c.id);
 export const profile = (id: string) => CLUBS.find((c) => c.id === id)!;
+
+/** Gigantes y aspirantes del continente: los rivales de la Copa Continental. */
+export interface GuestProfile extends ClubIdentity { base: number; formation: Formation; style: Approach; nat: string }
+export const EURO_CLUBS: GuestProfile[] = [
+  { id: 'eu-rheinwald', name: 'Rheinwald 04', short: 'RW4', city: 'Rheinwald', stadium: 'Waldarena', founded: 1904, colors: ['#e30613', '#111111'], pattern: 'hoops', base: 84, formation: '4-2-3-1', style: 'ofensivo', nat: 'GER' },
+  { id: 'eu-kingsbridge', name: 'Kingsbridge United', short: 'KBU', city: 'Kingsbridge', stadium: 'Riverside Park', founded: 1878, colors: ['#c8102e', '#ffffff'], pattern: 'halves', base: 82, formation: '4-3-3', style: 'ofensivo', nat: 'ENG' },
+  { id: 'eu-brezza', name: 'Calcio Brezza', short: 'CBZ', city: 'Brezza', stadium: 'Stadio del Vento', founded: 1899, colors: ['#002f6c', '#111111'], pattern: 'stripes', base: 81, formation: '3-5-2', style: 'equilibrado', nat: 'ITA' },
+  { id: 'eu-riviere', name: 'Olympique Rivière', short: 'OLR', city: 'Rivière', stadium: 'Parc de la Rive', founded: 1897, colors: ['#ffffff', '#1d3c78'], pattern: 'sash', base: 80, formation: '4-2-3-1', style: 'ofensivo', nat: 'FRA' },
+  { id: 'eu-montclair', name: 'AS Montclair', short: 'ASM', city: 'Montclair', stadium: 'Stade des Pins', founded: 1919, colors: ['#7a1f5c', '#f0e68c'], pattern: 'quarters', base: 78, formation: '4-3-3', style: 'contragolpe', nat: 'FRA' },
+  { id: 'eu-lagos', name: 'Sporting Lagos', short: 'SPL', city: 'Lagos', stadium: 'Estádio do Farol', founded: 1906, colors: ['#00843d', '#ffffff'], pattern: 'hoops', base: 77, formation: '4-3-3', style: 'equilibrado', nat: 'POR' },
+  { id: 'eu-nordhavn', name: 'FC Nordhavn', short: 'FCN', city: 'Nordhavn', stadium: 'Havneparken', founded: 1912, colors: ['#0b4f9c', '#f5f5f5'], pattern: 'plain', base: 76, formation: '4-4-2', style: 'defensivo', nat: 'DEN' },
+  { id: 'eu-lovran', name: 'Hajduk Lovran', short: 'HJL', city: 'Lovran', stadium: 'Stadion Uvala', founded: 1911, colors: ['#ffffff', '#1e3a8a'], pattern: 'cross', base: 76, formation: '4-2-3-1', style: 'contragolpe', nat: 'CRO' },
+];
 
 export const FOREIGN_CLUBS = [
   'Kingsbridge United (ING)', 'Olympique Rivière (FRA)', 'Calcio Brezza (ITA)', 'FC Nordhavn (DIN)',
@@ -116,6 +144,10 @@ const NAMES: Record<string, [string[], string[]]> = {
   MAR: [['Youssef', 'Hamza', 'Ilias', 'Bilal', 'Zakaria', 'Anas'], ['El Idrissi', 'Benali', 'Amrani', 'Tazi', 'Ouahbi', 'Bennani']],
   CRO: [['Ivan', 'Marko', 'Ante', 'Josip', 'Duje', 'Mateo'], ['Babić', 'Kovač', 'Horvat', 'Perić', 'Vuković', 'Barić']],
   MEX: [['Santiago', 'Emiliano', 'Alejandro', 'Uriel', 'Jesús'], ['Zárate', 'Galindo', 'Treviño', 'Esquivel', 'Arellano']],
+  // Solo para los rivales de la Copa Continental
+  ENG: [['Jack', 'Harry', 'Oliver', 'George', 'Callum', 'Mason', 'Reece', 'Jordan'], ['Whitmore', 'Ashford', 'Pembroke', 'Hale', 'Thornton', 'Blake', 'Fenwick', 'Carver']],
+  GER: [['Lukas', 'Jonas', 'Finn', 'Leon', 'Niklas', 'Felix', 'Timo', 'Moritz'], ['Hartmann', 'Brenner', 'Kessler', 'Vogt', 'Lindner', 'Albrecht', 'Wendt', 'Roth']],
+  DEN: [['Mads', 'Rasmus', 'Kasper', 'Mikkel', 'Emil', 'Viktor'], ['Kjær', 'Lindgaard', 'Holm', 'Brandt', 'Vestergaard', 'Juhl']],
 };
 
 export const FLAGS: Record<string, [string, string]> = {
@@ -123,6 +155,7 @@ export const FLAGS: Record<string, [string, string]> = {
   POR: ['#046a38', '#da291c'], URU: ['#0038a8', '#ffffff'], COL: ['#fcd116', '#003893'], NGA: ['#008751', '#ffffff'],
   SEN: ['#00853f', '#fdef42'], NED: ['#ae1c28', '#21468b'], ITA: ['#009246', '#ce2b37'], MAR: ['#c1272d', '#006233'],
   CRO: ['#ff0000', '#171796'], MEX: ['#006847', '#ce1126'],
+  ENG: ['#ffffff', '#c8102e'], GER: ['#1a1a1a', '#dd0000'], DEN: ['#c8102e', '#ffffff'],
 };
 
 const NAT_WEIGHTS: [string, number][] = [
@@ -260,7 +293,15 @@ export function makeClub(rng: Rng, id: string, aiOffset: number): Club {
   const captain = squad[10];
   return {
     id: prof.id, name: prof.name, short: prof.short, city: prof.city, stadium: prof.stadium,
-    founded: prof.founded, colors: prof.colors, pattern: prof.pattern,
+    founded: prof.founded, colors: prof.colors, pattern: prof.pattern, division: prof.division ?? 1,
     base, squad, formation: prof.formation, approach: 'equilibrado', style: STYLE[id] ?? 'equilibrado', homeAdv: HOME_ADV[id] ?? 1.1, captainId: captain.id,
   };
+}
+
+/** Rival europeo de una temporada: plantilla generada a su nivel, con mayoría de jugadores de su país. */
+export function makeGuest(rng: Rng, g: GuestProfile): Club {
+  const { base, formation, style, nat, ...id } = g;
+  const squad = generateSquad(rng, base, 0.1);
+  for (const p of squad) if (rng.chance(0.65)) { p.nat = nat; p.name = randomName(rng, nat); }
+  return { ...id, division: 1, base, squad, formation, approach: 'equilibrado', style, homeAdv: 1.1, captainId: squad[10].id };
 }

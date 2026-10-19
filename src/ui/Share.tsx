@@ -21,7 +21,8 @@ export function seasonShareText(c: Career, s: SeasonSummary): string {
   const pb = palabraBalance(c, s.season);
   return [
     `${header(c)} · Temporada ${seasonLabel(s.year)}`,
-    `${me.name}: ${s.position}º (objetivo ${objectiveLabel(s.target).toLowerCase()} ${s.met ? '✔' : '✘'})`,
+    `${me.name}: ${s.position}º en ${s.division === 2 ? 'Segunda' : 'Primera'} (objetivo ${objectiveLabel(s.target, s.division ?? 1).toLowerCase()} ${s.met ? '✔' : '✘'})`,
+    ...(s.cupRuns ?? []).map((run) => `${run.name}: ${run.reached}`),
     `${s.w}V ${s.d}E ${s.l}D · ${s.points} pts · goles ${s.gf}-${s.ga}`,
     [s.topScorer && `Pichichi: ${s.topScorer.name} (${s.topScorer.goals})`, s.bestPlayer && `MVP: ${s.bestPlayer.name} (${s.bestPlayer.avg.toFixed(2)})`].filter(Boolean).join(' · '),
     palabraLine(pb.kept, pb.broken, c.credibility),

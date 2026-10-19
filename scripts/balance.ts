@@ -92,13 +92,13 @@ function career(clubId: string, seed: number, bot: Bot): Run {
     if (s === 0) {
       firstPos = table(c).findIndex((r) => r.clubId === clubId) + 1;
       metS1 = firstPos <= (c.pendingSeason?.target ?? c.board.target);
-      relegatedS1 = firstPos >= c.clubs.length - 1;
+      relegatedS1 = firstPos >= table(c).length - 1;
     }
     if (c.phase === 'fired') {
       firedBy = c.season;
       // «Injusta»: destituido estando a un puesto o menos del objetivo (sin contar descensos)
       const pos = table(c).findIndex((r) => r.clubId === clubId) + 1;
-      firedNear = pos <= c.board.target + 1 && pos < c.clubs.length - 1;
+      firedNear = pos <= c.board.target + 1 && pos < table(c).length - 1;
       break;
     }
     c = startNextSeason(c, expiringPlayers(c).map((p) => p.id));

@@ -4,14 +4,16 @@ import { EVENT_IDS, eventEligible, forceEvent, resolveEvent } from '../src/game/
 import { expiringPlayers, startNextSeason } from '../src/game/season';
 import { MAX_SQUAD, acceptOffer, buyPlayer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
 import { makePlayer, roundMoney } from '../src/game/data';
-import { totalMatchdays, userClub } from '../src/game/league';
+import { divisionClubs, totalMatchdays, userClub } from '../src/game/league';
 import { makeRng } from '../src/game/rng';
 import type { Career } from '../src/game/types';
 
 const fresh = (clubId = 'puertoclaro', seed = 7) => createCareer({ manager: 'Test', clubId, difficulty: 'normal', seed });
 
+/** Juega n jornadas de liga (con las eliminatorias que caigan entre medias). */
 function play(c: Career, n: number): Career {
-  for (let i = 0; i < n && c.phase === 'season'; i++) {
+  const target = c.md + n;
+  while (c.md < target && c.phase === 'season') {
     c = { ...c, events: [], board: { ...c.board, confidence: 60 } };
     c = playMatchday(c).career;
   }
@@ -125,6 +127,7 @@ describe('cambio de temporada', () => {
     const keep = expiring[0];
     const terms = renewalTerms(keep);
     const relegated = c.pendingSeason!.relegated;
+    const promoted = c.pendingSeason!.promoted!;
     const oldIds = new Set(userClub(c).squad.map((p) => p.id));
     const next = startNextSeason(c, [keep.id]);
     const squad = userClub(next).squad;
@@ -135,9 +138,10 @@ describe('cambio de temporada', () => {
     const youth = squad.filter((p) => !oldIds.has(p.id));
     expect(youth).toHaveLength(2);
     for (const y of youth) { expect(y.academy).toBe(true); expect(y.age).toBeLessThanOrEqual(17); }
-    for (const id of relegated) expect(next.clubs.some((x) => x.id === id)).toBe(false);
-    for (const id of relegated) expect(next.reserveClubs).toContain(id);
-    expect(next.clubs).toHaveLength(10);
+    for (const id of relegated) expect(next.clubs.find((x) => x.id === id)!.division).toBe(2);
+    for (const id of promoted) expect(next.clubs.find((x) => x.id === id)!.division).toBe(1);
+    expect(divisionClubs(next, 1)).toHaveLength(10);
+    expect(divisionClubs(next, 2)).toHaveLength(10);
     for (const cl of next.clubs) if (cl.id !== next.clubId) expect(cl.squad.length).toBeGreaterThanOrEqual(22);
     for (const cl of next.clubs) for (const p of cl.squad) expect(p.season.apps).toBe(0);
     expect(next.fixtures.every((f) => !f.result)).toBe(true);

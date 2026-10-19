@@ -16,6 +16,11 @@ export function fmtMoney(v: number, signed = false): string {
 }
 
 export const finances = (c: Career) => profile(c.clubId).playable!;
+/** Ingresos de TV y patrocinio según la división en la que juega el club respecto a la suya de origen. */
+export function incomeFactor(c: Career): number {
+  const home = profile(c.clubId).division ?? 1, now = userClub(c).division;
+  return now === home ? 1 : now < home ? 1.6 : 0.55;
+}
 export const wageBill = (c: Career) => userClub(c).squad.reduce((s, p) => s + p.wage, 0);
 export const teamMorale = (squad: Player[]) => Math.round(squad.reduce((s, p) => s + p.morale, 0) / Math.max(1, squad.length));
 

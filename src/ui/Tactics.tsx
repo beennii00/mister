@@ -5,7 +5,7 @@ import { club as clubOf, nextFixture, userClub } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, positionFit, teamIndex } from '../game/team';
 import { ensureLineup } from '../game/common';
 import { activePromises, countdown } from '../game/promises';
-import { dangerMan, matchupHint } from './Matchday';
+import { RivalBrief } from './Matchday';
 import { PlayerFace } from './art';
 import { Crest, FitTag, Icon, Ovr, StatusIcons } from './kit';
 
@@ -19,8 +19,6 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
   const idx = teamIndex(xi, club.formation);
   const fx = nextFixture(career);
   const opp = fx ? clubOf(career, fx.home === career.clubId ? fx.away : fx.home) : null;
-  const danger = opp ? dangerMan(opp) : undefined;
-  const hint = opp ? matchupHint(club.approach, opp.style) : null;
   // Promesas de minutos en curso: que no se te olvide alinearlos
   const vows = activePromises(career).filter((p) => p.kind === 'playing_time');
   const promised = new Set(vows.map((p) => p.targetId));
@@ -84,15 +82,14 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
           </div>
           <p className="folder-note">{APPROACHES[club.approach].desc}</p>
         </div>
-        {opp && hint && (
+        {opp && fx && (
           <div className="folder-rival">
-            <span className="label">Próximo rival · J{fx!.md}</span>
+            <span className="label">{fx.comp ? fx.round : `Próximo rival · J${fx.md}`}</span>
             <div className="folder-rival-head">
-              <Crest club={opp} size={40} />
-              <span><b>{opp.name}</b><small>Suele jugar {APPROACHES[opp.style].label.toLowerCase()} · {opp.formation}</small></span>
+              <Crest club={opp} size={36} />
+              <b>{opp.name}</b>
             </div>
-            <p className={`scout-hint ${hint.tone}`}>Tu plan ({APPROACHES[club.approach].label.toLowerCase()}): {hint.text}.</p>
-            {danger && <p className="small">Peligro: <b>{danger.name}</b> ({danger.pos}, {danger.ovr})</p>}
+            <RivalBrief mine={club.approach} opp={opp} />
           </div>
         )}
       </section>
@@ -136,15 +133,13 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
             );
           })}
         </div>
-        <p className="pitch-hint muted small">
-          {slot === null ? 'Toca una posición del campo para cambiar al jugador.' : <>Elige quién juega de <b>{POSITION_LABEL[slots[slot].pos].toLowerCase()}</b> en la lista.</>}
-        </p>
+        {slot !== null && <p className="pitch-hint muted small">Elige quién juega de <b>{POSITION_LABEL[slots[slot].pos].toLowerCase()}</b> en la lista.</p>}
       </section>
 
       <section className="panel tac-side">
         <div className="ts-overall">
-          <span>Nivel del once<b>{idx.overall.toFixed(1)}</b></span>
-          <button className="btn btn-ghost btn-sm" onClick={best}><Icon name="bolt" size={14} /> Mejor once</button>
+          <span>Media del XI<b>{idx.overall.toFixed(1)}</b></span>
+          <button className="btn btn-ghost btn-sm" onClick={best}><Icon name="bolt" size={14} /> Mejor XI</button>
         </div>
         <div className="cand">
           <span className="label">{slotPos ? `Suplentes para ${POSITION_LABEL[slotPos].toLowerCase()}` : 'Banquillo'}</span>

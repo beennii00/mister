@@ -49,7 +49,10 @@ export interface ClubIdentity {
   pattern: CrestPattern;
 }
 
+export type Division = 1 | 2;
+
 export interface Club extends ClubIdentity {
+  division: Division;  // 1ª o 2ª de la Liga Meridional (los invitados europeos cuentan como 1)
   base: number;        // nivel de referencia del club
   squad: Player[];
   formation: Formation;
@@ -79,8 +82,10 @@ export interface SideState {
   subs: { out: string; in: string; min: number }[];
 }
 
+export type CupId = 'copa' | 'europa';
+
 export interface LiveMatch {
-  meta: { season: number; md: number; fixtureId: string; neutral?: boolean; friendly?: boolean };
+  meta: { season: number; md: number; fixtureId: string; neutral?: boolean; friendly?: boolean; comp?: CupId };
   home: SideState;
   away: SideState;
   possH: number;
@@ -107,6 +112,33 @@ export interface Fixture {
   home: string;
   away: string;
   result?: { hg: number; ag: number };
+  comp?: CupId;        // eliminatoria de copa (no se guarda en `fixtures`: sale del cuadro)
+  round?: string;
+  neutral?: boolean;
+}
+
+// ——— Eliminatorias a partido único (Copa Meridional y Copa Continental) ———
+export interface CupTie {
+  id: string;
+  home: string;
+  away: string;
+  neutral?: boolean;                                      // la final se juega en campo neutral
+  result?: { hg: number; ag: number; pens?: [number, number] };
+  winner?: string;
+}
+
+export interface CupRound {
+  name: string;
+  md: number;          // se juega entre semana, antes de la jornada de liga con este número
+  ties: CupTie[];      // vacío hasta el sorteo
+}
+
+export interface Cup {
+  id: CupId;
+  name: string;
+  rounds: CupRound[];
+  seeded: string[];    // clubes que entran directamente en la segunda ronda
+  champion?: string;
 }
 
 export type MatchEventType = 'gol' | 'amarilla' | 'roja' | 'lesion' | 'parada' | 'palo' | 'descanso' | 'final';
@@ -144,6 +176,8 @@ export interface MatchResult {
   subs?: { side: 'home' | 'away'; out: string; in: string; min: number }[];
   approaches?: { home: [Approach, Approach]; away: [Approach, Approach] }; // primera y segunda parte
   friendly?: boolean;
+  comp?: CupId;                // partido de copa (sin comp: liga)
+  pens?: [number, number];     // tanda de penaltis si la eliminatoria acabó en empate
 }
 
 export type NewsKind = 'cronica' | 'mercado' | 'junta' | 'vestuario' | 'liga' | 'rumor' | 'prensa' | 'temporada' | 'cantera' | 'finanzas';
@@ -262,7 +296,10 @@ export interface SeasonSummary {
   bestPlayer?: { name: string; avg: number };
   breakout?: { name: string; from: number; to: number; age: number };
   champion: string;
-  relegated: string[];
+  relegated: string[];         // los dos últimos de 1ª
+  promoted?: string[];         // los dos primeros de 2ª
+  division?: Division;         // donde jugó el usuario (los resúmenes antiguos: 1ª)
+  cupRuns?: { name: string; reached: string; won: boolean }[];
   boardDelta: number;
   changes: { name: string; age: number; from: number; to: number }[];
   story: { id: string; title: string; body: string; ai: boolean };
@@ -290,6 +327,9 @@ export interface CareerStats {
   seasonsDone: number;
   maxBalance: number;
   midTableSierra: number;
+  cups: number;          // Copas Meridionales ganadas
+  euroTitles: number;    // Copas Continentales ganadas
+  promotions: number;    // ascensos a 1ª
 }
 
 export interface Career {
@@ -305,10 +345,11 @@ export interface Career {
   md: number;                 // próxima jornada (1..totalMd)
   phase: 'season' | 'season_end' | 'fired';
   firedReason?: string;
-  clubs: Club[];
-  reserveClubs: string[];     // ids de clubes que pueden ascender
-  fixtures: Fixture[];
-  results: MatchResult[];     // partidos del usuario en la temporada actual
+  clubs: Club[];              // las dos divisiones de la Liga Meridional
+  guests: Club[];             // rivales extranjeros de la Copa Continental de esta temporada
+  cups: Cup[];                // cuadros de la temporada en curso
+  fixtures: Fixture[];        // liga: 1ª y 2ª
+  results: MatchResult[];     // partidos del usuario en la temporada actual (liga y copas)
   lineup: (string | null)[];
   balance: number;
   ledger: LedgerEntry[];
@@ -331,6 +372,7 @@ export interface Career {
     bonusMult: number;
     stadiumNamed: boolean;                 // el naming del estadio es permanente
     devPlans: Record<string, number>;      // jugador → temporada en la que tuvo plan de desarrollo
+    cupBonus: number;                      // prima prometida a la plantilla si pasa la próxima eliminatoria
   };
   history: SeasonSummary[];
   pendingSeason?: SeasonSummary;

@@ -3,7 +3,7 @@ import { makeRng } from '../src/game/rng';
 import { makeClub } from '../src/game/data';
 import { autoLineup, clubStrength } from '../src/game/team';
 import { buildSheet, simulateMatch } from '../src/game/sim';
-import { computeTable, makeFixtures, table, totalMatchdays, userClub } from '../src/game/league';
+import { computeTable, divisionClubs, makeFixtures, table, totalMatchdays, userClub } from '../src/game/league';
 import { createCareer, playMatchday } from '../src/game/career';
 import { startNextSeason, expiringPlayers } from '../src/game/season';
 import { buyPlayer, quickSell, sellBlocker } from '../src/game/transfers';
@@ -12,10 +12,10 @@ import type { Career, Fixture } from '../src/game/types';
 
 const newCareer = (clubId = 'puertoclaro', seed = 1234) => createCareer({ manager: 'Test', clubId, difficulty: 'normal', seed });
 
-/** Juega jornadas resolviendo cualquier evento con la primera opción disponible. */
+/** Juega jornadas de liga (y las eliminatorias que caigan entre medias) resolviendo cualquier evento con la primera opción. */
 function advance(c: Career, n = Infinity, keepJob = false): Career {
-  let i = 0;
-  while (c.phase === 'season' && i++ < n) {
+  const target = c.md + n;
+  while (c.phase === 'season' && c.md < target) {
     if (keepJob) c = { ...c, board: { ...c.board, confidence: 60 } };
     while (c.events.length) {
       const ev = c.events[0];
@@ -149,7 +149,7 @@ describe('progresión de temporada', () => {
     const t = table(c);
     expect(t.every((r) => r.p === totalMatchdays(c))).toBe(true);
     expect(t.reduce((s, r) => s + r.w, 0)).toBe(t.reduce((s, r) => s + r.l, 0));
-    expect(c.results).toHaveLength(totalMatchdays(c));
+    expect(c.results.filter((r) => !r.comp)).toHaveLength(totalMatchdays(c));
     expect(c.pendingSeason).toBeDefined();
     const ages = new Map(userClub(c).squad.map((p) => [p.id, p.age]));
     const renew = expiringPlayers(c).map((p) => p.id);
@@ -160,7 +160,8 @@ describe('progresión de temporada', () => {
     expect(c.phase).toBe('season');
     expect(c.history).toHaveLength(1);
     expect(c.fixtures.every((f) => !f.result)).toBe(true);
-    expect(c.clubs).toHaveLength(10);
+    expect(divisionClubs(c, 1)).toHaveLength(10);
+    expect(divisionClubs(c, 2)).toHaveLength(10);
     expect(c.lineup.filter(Boolean)).toHaveLength(11);
     for (const p of userClub(c).squad) if (ages.has(p.id)) expect(p.age).toBe(ages.get(p.id)! + 1);
     expect(c.balance).toBe(balance);

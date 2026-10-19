@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Career, Player, SeasonSummary } from '../game/types';
-import { LEAGUE_NAME } from '../game/data';
+import { DIVISION_NAME, LEAGUE_NAME } from '../game/data';
 import { club as clubOf, objectiveLabel, table, userClub } from '../game/league';
 import { fmtMoney } from '../game/common';
 import { YOUTH_PER_SEASON, expiringPlayers, retireChance } from '../game/season';
@@ -11,7 +11,10 @@ import { Cromo, PlayerFace } from './art';
 import { ShareButton, palabraBalance, seasonShareText } from './Share';
 
 /** El gran titular del curso, en función de lo que pasó de verdad. */
-function headline(s: SeasonSummary): string {
+function headline(s: SeasonSummary, clubId: string): string {
+  if (s.division === 2 && s.position === 1) return '¡Campeones y a Primera!';
+  if (s.division === 2 && s.promoted?.includes(clubId)) return '¡Ascenso a Primera!';
+  if (s.division !== 2 && s.relegated.includes(clubId)) return 'Descenso a Segunda';
   if (s.position === 1) return '¡Campeones!';
   if (s.met && s.target >= 6 && s.position >= s.target - 1) return 'Permanencia heroica';
   if (s.met && s.position < s.target) return 'Por encima de lo exigido';
@@ -55,9 +58,9 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
 
       <section className="ed-front">
         <div className="ed-lead">
-          <span className="pt-kicker"><Crest club={me} size={22} /> {me.name} · {s.position}º de la liga</span>
-          <h1 className="ed-headline">{headline(s)}</h1>
-          <p className="ed-deck">{s.points} puntos · {s.w}V {s.d}E {s.l}D · {s.gf}-{s.ga} en goles · objetivo: {objectiveLabel(s.target).toLowerCase()}</p>
+          <span className="pt-kicker"><Crest club={me} size={22} /> {me.name} · {s.position}º en {DIVISION_NAME[s.division ?? 1]}</span>
+          <h1 className="ed-headline">{headline(s, me.id)}</h1>
+          <p className="ed-deck">{s.points} puntos · {s.w}V {s.d}E {s.l}D · {s.gf}-{s.ga} en goles · objetivo: {objectiveLabel(s.target, s.division ?? 1).toLowerCase()}</p>
           <div className={`stamp ${s.met ? 'stamp-ok' : 'stamp-ko'}`}>{s.met ? 'Objetivo cumplido' : 'Objetivo fallado'}</div>
           <article className="ed-story">
             <div className="report-meta"><span className="label">Crónica del año</span><AiBadge ai={s.story.ai} />{writing && <span className="muted small writing">Redactando con IA…</span>}</div>
@@ -135,6 +138,7 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
           <h3 id="ed-caja" className="pt-col-head">Caja y clasificación</h3>
           <dl className="fin-rows">
             <div><dt>Premio por clasificación</dt><dd className="pos">{fmtMoney(s.prize, true)}</dd></div>
+            {s.cupRuns?.map((run) => <div key={run.name}><dt>{run.name}</dt><dd className={run.won ? 'pos' : ''}>{run.reached}</dd></div>)}
             <div><dt>Prima de la junta</dt><dd className={s.bonus ? 'pos' : 'muted'}>{s.bonus ? fmtMoney(s.bonus, true) : '—'}</dd></div>
             {s.sponsorPenalty > 0 && <div><dt>Cláusula de patrocinio</dt><dd className="neg">{fmtMoney(-s.sponsorPenalty)}</dd></div>}
             <div><dt>Confianza de la junta</dt><dd className={s.boardDelta >= 0 ? 'pos' : 'neg'}>{s.boardDelta >= 0 ? '+' : ''}{s.boardDelta} → {Math.round(career.board.confidence)}</dd></div>

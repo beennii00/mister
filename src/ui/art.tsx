@@ -226,6 +226,13 @@ export const CREST_STYLE: Record<string, { shape: Shape; emblem: Emblem }> = {
   alcores: { shape: 'escudo', emblem: 'balon' },
   mirabel: { shape: 'almendra', emblem: 'hoja' },
   tormes: { shape: 'torre', emblem: 'puente' },
+  salinas: { shape: 'ovalo', emblem: 'sol' },
+  vegarrubia: { shape: 'escudo', emblem: 'arbol' },
+  puebla: { shape: 'redondo', emblem: 'estrella' },
+  altamar: { shape: 'almendra', emblem: 'ancla' },
+  cardenal: { shape: 'torre', emblem: 'corona' },
+  valdeforja: { shape: 'frances', emblem: 'castillo' },
+  robledal: { shape: 'redondo', emblem: 'hoja' },
 };
 
 const EMBLEMS: Record<Emblem, string[]> = {

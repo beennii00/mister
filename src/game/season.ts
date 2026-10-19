@@ -1,16 +1,24 @@
 // Cierre de temporada y transición a la siguiente.
 import type { Career, Player, Position, SeasonSummary } from './types';
-import { DIFFICULTY, LEAGUE_NAME, POSITION_LABEL, emptySeason, makeClub, makePlayer, assignNumbers, profile, roundMoney } from './data';
-import { club, makeFixtures, objectiveLabel, table, userClub } from './league';
+import { DIFFICULTY, POSITION_LABEL, emptySeason, makePlayer, assignNumbers, profile, roundMoney } from './data';
+import { OBJ_STEPS, club, divisionClubs, objectiveText, seasonFixtures, table, userClub, userDivision } from './league';
+import { createCups, cupRun } from './cups';
 import { clubStrength } from './team';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, finances, fmtMoney, money } from './common';
+import { addNews, board, ensureLineup, fans, finances, fmtMoney, money } from './common';
 import { seasonStoryText } from './narrative';
 import { generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
 import { newChallenges } from './progression';
 import { closeSeasonPromises, memoryFacts, renewBlocker, stanceOf } from './promises';
 
 export const PRIZES = [12, 9, 7, 5.5, 4.5, 3.5, 3, 2.5, 2, 1.5].map((m) => m * 1_000_000);
+/** En Segunda los premios por posición son mucho menores. */
+const PRIZE_2ND = 0.3;
+
+/** Posición de cada club dentro de su división. */
+export function leaguePositions(c: Career): Map<string, number> {
+  return new Map(([1, 2] as const).flatMap((d) => table(c, d).map((r, i) => [r.clubId, i + 1] as [string, number])));
+}
 
 function develop(p: Player, rng: Rng, penalty: number) {
   const mf = clamp(p.season.apps / 11, 0, 1);
@@ -28,13 +36,14 @@ function develop(p: Player, rng: Rng, penalty: number) {
 /** Se ejecuta tras la última jornada: evalúa objetivos, premios y desarrollo. */
 export function finishSeason(c: Career, rng: Rng) {
   closeSeasonPromises(c, rng);
+  const div = userDivision(c);
   const tbl = table(c);
   const pos = tbl.findIndex((r) => r.clubId === c.clubId) + 1;
   const row = tbl[pos - 1];
   const me = userClub(c);
   const fin = finances(c);
   const met = pos <= c.board.target;
-  const prize = PRIZES[pos - 1] ?? PRIZES[PRIZES.length - 1];
+  const prize = roundMoney((PRIZES[pos - 1] ?? PRIZES[PRIZES.length - 1]) * (div === 2 ? PRIZE_2ND : 1));
   const bonus = met ? roundMoney(fin.bonus * c.mods.bonusMult) : 0;
   const sponsorPenalty = met ? 0 : c.mods.sponsorClause;
 
@@ -57,16 +66,21 @@ export function finishSeason(c: Career, rng: Rng) {
 
   const boardDelta = met ? 10 + (pos < c.board.target ? 6 : 0) : -(pos - c.board.target) * 5;
   board(c, boardDelta);
-  if (pos <= 3) c.stats.top3++;
-  if (pos === 1) c.stats.titles++;
+  if (div === 1 && pos <= 3) c.stats.top3++;
+  if (div === 1 && pos === 1) c.stats.titles++;
   if (pos < c.board.target) c.stats.overObjective++;
-  if (c.clubId === 'sierranegra' && pos <= c.clubs.length / 2) c.stats.midTableSierra++;
+  if (c.clubId === 'sierranegra' && div === 1 && pos <= tbl.length / 2) c.stats.midTableSierra++;
   c.stats.seasonsDone++;
 
-  const relegated = tbl.slice(-2).map((r) => r.clubId);
+  // Ascensos y descensos entre 1ª y 2ª
+  const relegated = table(c, 1).slice(-2).map((r) => r.clubId);
+  const promoted = table(c, 2).slice(0, 2).map((r) => r.clubId);
+  const down = div === 1 && relegated.includes(c.clubId);
+  const up = div === 2 && promoted.includes(c.clubId);
+  const cupRuns = c.cups.map((cup) => cupRun(c, cup)).filter((x) => !!x);
   const yearLabel = `${c.year}/${String((c.year + 1) % 100).padStart(2, '0')}`;
   const facts = {
-    club: me.name, mister: c.manager, temporada: yearLabel, posicion: pos, objetivo: objectiveLabel(c.board.target), cumplido: met,
+    club: me.name, mister: c.manager, temporada: yearLabel, posicion: pos, objetivo: objectiveText(c), cumplido: met,
     puntos: row.pts, campeon: club(c, tbl[0].clubId).name,
     maximoGoleador: scorer?.season.goals ? scorer.name : undefined, golesGoleador: scorer?.season.goals,
     revelacion: breakout?.name, premio: fmtMoney(prize + bonus),
@@ -78,24 +92,33 @@ export function finishSeason(c: Career, rng: Rng) {
     topScorer: scorer?.season.goals ? { name: scorer.name, goals: scorer.season.goals } : undefined,
     bestPlayer: best ? { name: best.name, avg: Math.round((best.season.ratingSum / best.season.apps) * 100) / 100 } : undefined,
     breakout: breakout ? { name: breakout.name, from: breakout.from, to: breakout.to, age: breakout.age } : undefined,
-    champion: tbl[0].clubId, relegated, boardDelta, changes,
+    champion: tbl[0].clubId, relegated, promoted, division: div, cupRuns, boardDelta, changes,
     story: { id: `t${c.season}`, title: story.title, body: story.body, ai: false },
   };
   c.pendingSeason = summary;
   c.narratives.push({
     id: `r-t${c.season}`, kind: 'temporada', target: 'season', targetId: summary.story.id,
-    facts: { ...facts, victorias: row.w, empates: row.d, derrotas: row.l, golesFavor: row.gf, golesContra: row.ga, mejorJugador: summary.bestPlayer?.name, confianzaJunta: Math.round(c.board.confidence), descendidos: relegated.map((id) => club(c, id).name), memoria: memoryFacts(c) },
+    facts: { ...facts, victorias: row.w, empates: row.d, derrotas: row.l, golesFavor: row.gf, golesContra: row.ga, mejorJugador: summary.bestPlayer?.name, confianzaJunta: Math.round(c.board.confidence), descendidos: relegated.map((id) => club(c, id).name), ascendidos: promoted.map((id) => club(c, id).name), division: div === 1 ? 'Primera' : 'Segunda', ascenso: up, descenso: down, memoria: memoryFacts(c) },
   });
   addNews(c, 'temporada', story, met ? 'pos' : 'neg');
 
-  if (relegated.includes(c.clubId)) {
+  if (up) {
+    c.stats.promotions++;
+    board(c, 12);
+    fans(c, 10);
+    addNews(c, 'temporada', { title: `¡${me.name} sube a Primera!`, body: `${me.name} termina ${pos}º en Segunda y certifica el ascenso. La ciudad se echa a la calle y la junta ya piensa en la temporada en Primera.` }, 'pos');
+  }
+  // Bajar ya no es el despido automático: la junta decide según la confianza que le queda.
+  if (down) board(c, -10);
+  if (down && c.board.confidence < DIFFICULTY[c.difficulty].sackAt) {
     c.phase = 'fired';
-    c.firedReason = `${me.name} ha descendido. La junta prescinde de tus servicios.`;
+    c.firedReason = `${me.name} ha descendido a Segunda. La junta prescinde de tus servicios.`;
   } else if (c.board.confidence < DIFFICULTY[c.difficulty].sackAt) {
     c.phase = 'fired';
     c.firedReason = `Temporada por debajo de lo exigido: la junta te destituye (confianza ${Math.round(c.board.confidence)}/100).`;
   } else {
     c.phase = 'season_end';
+    if (down) addNews(c, 'junta', { title: `${me.name} baja a Segunda, pero la junta mantiene a ${c.manager}`, body: `El descenso duele, pero el consejo confía en el proyecto. Objetivo para el próximo curso: volver a Primera cuanto antes.` }, 'neg');
   }
 }
 
@@ -109,20 +132,23 @@ export const expiringPlayers = (c: Career) => userClub(c).squad.filter((p) => p.
 const NEEDS: Record<Position, number> = { POR: 2, DFC: 4, LAT: 3, MCD: 2, MC: 3, MCO: 1, EXT: 3, DC: 3 };
 
 export function targetFromStrength(c: Career): number {
-  const ranks = c.clubs.map((x) => ({ id: x.id, s: clubStrength(x.squad, x.formation) })).sort((a, b) => b.s - a.s);
+  const div = userDivision(c);
+  const ranks = divisionClubs(c, div).map((x) => ({ id: x.id, s: clubStrength(x.squad, x.formation) })).sort((a, b) => b.s - a.s);
   const rank = ranks.findIndex((x) => x.id === c.clubId) + 1;
+  if (div === 2) return rank === 1 ? 1 : rank <= 2 ? 2 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
   return rank === 1 ? 1 : rank <= 3 ? 3 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
 }
 
-const OBJ_STEPS = [1, 3, 4, 6, 8];
-
-/** La junta solo endurece el objetivo un escalón por temporada; relajarlo sí puede de golpe. */
+/** La junta solo endurece el objetivo un escalón por temporada; relajarlo sí puede de golpe. Tras cambiar de división, se parte de cero. */
 export function nextObjective(c: Career): number {
   const byRank = targetFromStrength(c);
+  const div = userDivision(c);
+  if ((c.history.at(-1)?.division ?? 1) !== div) return byRank;
+  const steps = OBJ_STEPS[div];
   const prev = c.board.originalTarget;
-  const iPrev = OBJ_STEPS.findIndex((x) => x >= prev);
-  const iRank = OBJ_STEPS.indexOf(byRank);
-  return iPrev >= 0 && iRank < iPrev ? OBJ_STEPS[Math.max(0, iPrev - 1)] : byRank;
+  const iPrev = steps.findIndex((x) => x >= prev);
+  const iRank = steps.indexOf(byRank);
+  return iPrev >= 0 && iRank < iPrev ? steps[Math.max(0, iPrev - 1)] : byRank;
 }
 
 /**
@@ -130,13 +156,15 @@ export function nextObjective(c: Career): number {
  * en invierno se refuerzan sobre todo los que están abajo. Devuelve los fichajes más llamativos.
  */
 export function aiTransferWindow(c: Career, rng: Rng, window: 'verano' | 'invierno', positions: Map<string, number>) {
-  const n = c.clubs.length;
   const headlines: { club: string; text: string; ovr: number }[] = [];
   for (const cl of c.clubs) {
     if (cl.id === c.clubId) continue;
+    const n = divisionClubs(c, cl.division).length;
     const pos = positions.get(cl.id) ?? Math.ceil(n / 2);
     if (window === 'verano') {
-      const target = profile(cl.id).base + DIFFICULTY[c.difficulty].ai;
+      // Un recién ascendido se refuerza para competir; un descendido pierde nivel
+      const home = profile(cl.id).division ?? 1;
+      const target = profile(cl.id).base + DIFFICULTY[c.difficulty].ai + (cl.division < home ? 3 : cl.division > home ? -3 : 0);
       const drift = (target - cl.base) * 0.35 + rng.normal(0, 1) + (pos <= 3 ? 0.8 : pos >= n - 2 ? -0.6 : 0);
       cl.base = clamp(Math.round(cl.base + drift), target - 4, target + 4);
       if (rng.chance(0.25)) {
@@ -178,10 +206,11 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
   if (career.phase !== 'season_end' || !career.pendingSeason) return career;
   const c = structuredClone(career);
   const rng = makeRng(c.seed);
-  const diff = DIFFICULTY[c.difficulty];
-  const finalPos = new Map(table(c).map((r, i) => [r.clubId, i + 1]));
-  c.history.push(c.pendingSeason!);
-  const relegated = c.pendingSeason!.relegated;
+  const finalPos = leaguePositions(c);
+  const summary = c.pendingSeason!;
+  c.history.push(summary);
+  const relegated = summary.relegated;
+  const promoted = summary.promoted ?? table(c, 2).slice(0, 2).map((r) => r.clubId);
   c.pendingSeason = undefined;
 
   // Envejecimiento, contratos y retiradas
@@ -221,16 +250,14 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
     }
   }
 
-  // Ascensos y descensos (la IA)
-  const promoted = rng.shuffle([...c.reserveClubs]).slice(0, relegated.length);
-  c.reserveClubs = [...c.reserveClubs.filter((id) => !promoted.includes(id)), ...relegated];
-  c.clubs = [...c.clubs.filter((x) => !relegated.includes(x.id)), ...promoted.map((id) => makeClub(rng, id, diff.ai))];
-  if (relegated.length) {
-    addNews(c, 'liga', {
-      title: `${promoted.map((id) => profile(id).name).join(' y ')} suben a la ${LEAGUE_NAME}`,
-      body: `${relegated.map((id) => profile(id).name).join(' y ')} bajan a Segunda. ${promoted.map((id) => profile(id).name).join(' y ')} ocupan su lugar con hambre y plantillas por construir.`,
-    }, 'neu');
-  }
+  // Ascensos y descensos: los clubes cambian de división con sus plantillas
+  for (const id of relegated) club(c, id).division = 2;
+  for (const id of promoted) club(c, id).division = 1;
+  const names = (ids: string[]) => ids.map((id) => club(c, id).name).join(' y ');
+  addNews(c, 'liga', {
+    title: `${names(promoted)} suben a Primera`,
+    body: `${names(relegated)} bajan a Segunda. ${names(promoted)} ocupan su lugar con hambre y plantillas por construir.`,
+  }, 'neu');
   aiTransferWindow(c, rng, 'verano', finalPos);
 
   // Cantera
@@ -256,23 +283,24 @@ export function startNextSeason(career: Career, renewIds: string[]): Career {
   c.md = 1;
   c.phase = 'season';
   c.results = [];
-  c.fixtures = makeFixtures(c.clubs.map((x) => x.id), rng, c.season);
+  c.fixtures = seasonFixtures(c.clubs, rng, c.season);
   c.board.target = nextObjective(c);
   c.board.originalTarget = c.board.target;
   c.board.confidence = clamp(c.board.confidence, 45, 85);
-  c.mods = { ...c.mods, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1 };
+  c.mods = { ...c.mods, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, cupBonus: 0 };
   c.seasonLog = { beatLeader: 0, boldPress: 0 };
   c.events = [];
   c.offers = [];
   c.challenges = newChallenges(c, rng);
   c.market = generateMarket(c, rng);
+  Object.assign(c, createCups(c, rng));
   const star = [...me.squad].sort((a, b) => b.ovr - a.ovr)[0];
   if (star) maybeIncomingOffer(c, rng, true, star.id, rng.float(1.1, 1.4));
   ensureLineup(c);
   addNews(c, 'junta', {
     title: `Temporada ${c.year}/${String((c.year + 1) % 100).padStart(2, '0')}: la junta fija el objetivo`,
-    body: `Nuevo curso, nuevas exigencias. El consejo de ${me.name} pide a ${c.manager}: ${objectiveLabel(c.board.target).toLowerCase()}. Caja disponible: ${fmtMoney(c.balance)}. Confianza de la junta: ${Math.round(c.board.confidence)}/100.`,
-  }, 'neu', { kind: 'noticia', facts: { tema: 'mensaje de la junta al inicio de temporada', club: me.name, mister: c.manager, objetivo: objectiveLabel(c.board.target), caja: fmtMoney(c.balance), confianzaJunta: Math.round(c.board.confidence), temporadaAnterior: c.history.at(-1) && { posicion: c.history.at(-1)!.position, cumplido: c.history.at(-1)!.met } } });
+    body: `Nuevo curso, nuevas exigencias. El consejo de ${me.name} pide a ${c.manager}: ${objectiveText(c).toLowerCase()}. Caja disponible: ${fmtMoney(c.balance)}. Confianza de la junta: ${Math.round(c.board.confidence)}/100.`,
+  }, 'neu', { kind: 'noticia', facts: { tema: 'mensaje de la junta al inicio de temporada', club: me.name, mister: c.manager, objetivo: objectiveText(c), caja: fmtMoney(c.balance), confianzaJunta: Math.round(c.board.confidence), temporadaAnterior: c.history.at(-1) && { posicion: c.history.at(-1)!.position, cumplido: c.history.at(-1)!.met } } });
   c.seed = rng.state;
   return c;
 }

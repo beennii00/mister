@@ -17,6 +17,7 @@ const PITCH: Record<string, string> = {
   montalban: 'Catorce ligas y una década sin ganar ninguna. Aquí no basta con competir.',
   puertoclaro: 'Club obrero con la mejor academia del país. Vende talento para sobrevivir.',
   sierranegra: 'Recién ascendido, con deudas y un vestuario de supervivientes. Cada punto vale oro.',
+  salinas: 'Doce años en Segunda y una grada que no se rinde. La junta quiere volver a Primera ya.',
 };
 const TRAIT_TAG: Record<string, string> = { montalban: 'Grada que aprieta al rival', puertoclaro: 'Cantera que da promesas', sierranegra: 'Fortín en altura' };
 
@@ -65,11 +66,13 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
                     <Crest club={c} size={64} />
                     <Shirt club={c} size={40} />
                     <span className="nego-art"><Portrait seed={`${c.id}:presidente`} role="presidente" kit={kitOf(c)} size={44} label={`Presidente del ${c.name}`} /></span>
-                    <span className={`cc-diff cc-${p.tier}`}>{{ grande: 'Presión máxima', medio: 'Equilibrio', modesto: 'Supervivencia' }[p.tier]}</span>
+                    {c.division === 2
+                      ? <span className="cc-diff cc-ascenso">Segunda · Ascenso</span>
+                      : <span className={`cc-diff cc-${p.tier}`}>{{ grande: 'Presión máxima', medio: 'Equilibrio', modesto: 'Supervivencia' }[p.tier]}</span>}
                   </div>
                   <div>
                     <h3 className="dossier-name">{c.name}</h3>
-                    <span className="dossier-demand">Exige: <b>{objectiveLabel(p.objective)}</b></span>
+                    <span className="dossier-demand">Exige: <b>{objectiveLabel(p.objective, c.division ?? 1)}</b></span>
                   </div>
                   <p className="dossier-story">{PITCH[c.id]}</p>
                   {TRAIT_TAG[c.id] && <p className="dossier-trait" title={CLUB_TRAIT[c.id]}><Icon name="home" size={13} /> {TRAIT_TAG[c.id]}</p>}

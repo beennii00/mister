@@ -93,7 +93,7 @@ describe('descanso jugable', () => {
     expect(['decision', 'offer', 'season_end', 'fired']).toContain(r.stop);
     if (r.stop === 'decision') expect(r.career.events.length).toBeGreaterThan(0);
     expect(r.career.pendingMatch).toBeUndefined();
-    expect(r.career.md).toBe(1 + r.results.length);
+    expect(r.career.md).toBe(1 + r.results.filter((x) => !x.comp).length);
   });
 });
 
@@ -119,7 +119,7 @@ describe('evolución de los rivales', () => {
 
   test('mercado de invierno: los dos últimos se refuerzan a mitad de temporada', () => {
     let c = fresh(17);
-    for (let i = 0; i < 9; i++) {
+    while (c.md < 10) {
       c = { ...c, events: [], board: { ...c.board, confidence: 60 } };
       c = playMatchday(c).career;
     }

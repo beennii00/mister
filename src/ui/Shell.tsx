@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import type { Career } from '../game/types';
-import { LEAGUE_NAME } from '../game/data';
+import { DIVISION_NAME } from '../game/data';
 import { nextFixture, positionLabel, totalMatchdays, userClub } from '../game/league';
 import { fmtMoney } from '../game/common';
-import { Crest, Icon, seasonLabel } from './kit';
+import { Crest, Icon, PressSeal, seasonLabel, type AiState } from './kit';
 
 export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'fichajes' | 'liga' | 'noticias' | 'logros';
 
@@ -19,11 +19,11 @@ const NAV: { id: Screen; label: string; icon: string }[] = [
 
 const TITLES: Record<Screen, string> = {
   inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', fichajes: 'Mercado de fichajes',
-  liga: LEAGUE_NAME, noticias: 'Sala de prensa', logros: 'Logros y legado',
+  liga: 'Competiciones', noticias: 'Sala de prensa', logros: 'Logros y legado',
 };
 
-export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, children }: {
-  career: Career; screen: Screen; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; onAbandon: () => void; children: ReactNode;
+export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, children }: {
+  career: Career; screen: Screen; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; onAbandon: () => void; ai: AiState; children: ReactNode;
 }) {
   const club = userClub(career);
   const pos = positionLabel(career);
@@ -39,7 +39,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, child
           <Crest club={club} size={52} />
           <div>
             <div className="side-club-name">{club.name}</div>
-            <div className="side-club-meta">{pos} · {LEAGUE_NAME}</div>
+            <div className="side-club-meta">{pos} · {DIVISION_NAME[club.division]}</div>
           </div>
         </div>
         <nav className="side-nav" aria-label="Secciones">
@@ -52,6 +52,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, child
           ))}
         </nav>
         <div className="side-foot">
+          <PressSeal ai={ai} />
           <div className="side-manager">
             <Icon name="user" size={16} />
             <div>
@@ -93,7 +94,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, child
           <Crest club={club} size={34} />
           <div className="mobile-head-txt">
             <b>{club.name}</b>
-            <span>{pos} · J{Math.min(career.md, totalMatchdays(career))} · {fmtMoney(career.balance)}</span>
+            <span>{pos} {DIVISION_NAME[club.division]} · J{Math.min(career.md, totalMatchdays(career))} · {fmtMoney(career.balance)}</span>
           </div>
           <button className="icon-btn" onClick={onAbandon} aria-label="Abandonar carrera" title="Abandonar carrera"><Icon name="logout" size={18} /></button>
         </div>

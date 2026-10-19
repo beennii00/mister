@@ -11,13 +11,13 @@ const STOP: Record<QuickSim['stop'], string> = {
   limit: 'Simulación detenida.',
 };
 
-/** Resumen de las jornadas simuladas de golpe. */
+/** Resumen de los partidos simulados de golpe (liga y eliminatorias). */
 export function QuickSimSummary({ career, sim, onClose }: { career: Career; sim: QuickSim; onClose: () => void }) {
   return (
     <Modal onClose={onClose} labelledBy="qs-title">
       <div className="confirm">
         <span className="kicker">Simulación rápida</span>
-        <h2 id="qs-title">{sim.results.length} {sim.results.length === 1 ? 'jornada simulada' : 'jornadas simuladas'}</h2>
+        <h2 id="qs-title">{sim.results.length} {sim.results.length === 1 ? 'partido simulado' : 'partidos simulados'}</h2>
         <ul className="res-list qs-list">
           {sim.results.map((r) => {
             const home = r.home === career.clubId;
@@ -26,10 +26,10 @@ export function QuickSimSummary({ career, sim, onClose }: { career: Career; sim:
             const res = gf > ga ? 'W' : gf < ga ? 'L' : 'D';
             return (
               <li key={r.fixtureId}>
-                <span className="md-chip">J{r.md}</span>
+                <span className="md-chip">{r.comp ? (r.comp === 'copa' ? 'Copa' : 'Europa') : `J${r.md}`}</span>
                 <span className={`fc fc-${res}`}>{{ W: 'V', D: 'E', L: 'D' }[res]}</span>
                 <span className="res-opp"><Crest club={o} size={18} /> {home ? '' : '@ '}{o.name}</span>
-                <b className="res-score">{gf}-{ga}</b>
+                <b className="res-score">{gf}-{ga}{r.pens ? ' (p)' : ''}</b>
               </li>
             );
           })}

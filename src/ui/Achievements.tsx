@@ -99,7 +99,7 @@ export function Achievements({ career, meta, setMeta, notify }: { career: Career
                 <td>{seasonLabel(h.year)}</td>
                 <td>{clubOf(career, career.clubId).name}</td>
                 <td className="num"><b>{h.position}º</b></td>
-                <td><Tag tone={h.met ? 'pos' : 'neg'}>{objectiveLabel(h.target)} · {h.met ? 'cumplido' : 'fallado'}</Tag></td>
+                <td><Tag tone={h.met ? 'pos' : 'neg'}>{objectiveLabel(h.target, h.division ?? 1)} · {h.met ? 'cumplido' : 'fallado'}</Tag></td>
                 <td className="num">{((h.prize + h.bonus) / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 })} M€</td>
               </tr>
             ))}

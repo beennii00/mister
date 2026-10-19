@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Approach, Career, Club, ClubIdentity, HalftimeChange, LiveMatch, MatchEvent, MatchResult, Player } from '../game/types';
-import { LEAGUE_NAME } from '../game/data';
-import { club as clubOf, nextFixture, positionLabel, positionOf, table, userClub } from '../game/league';
+import { DIVISION_NAME } from '../game/data';
+import { club as clubOf, fixtureLabel, nextFixture, positionLabel, positionOf, table, userClub, userDivision } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, MATCHUP, autoLineup, effRating, lineupPlayers, positionFit } from '../game/team';
 import { benchFor } from '../game/sim';
 import { matchFatigue, userSide } from '../game/career';
@@ -34,6 +34,37 @@ export function matchupHint(mine: Approach, theirs: Approach): { text: string; t
   return { text: 'Sin ventaja táctica clara: decidirá la calidad', tone: 'neu' };
 }
 
+const TACTIC_PILL = { pos: '▲ Ventaja táctica', neu: '═ Duelo igualado', neg: '▼ Desventaja táctica' } as const;
+
+/** El rival en una línea (estilo, sistema y su hombre peligroso) y el encaje de tu plan en una píldora. */
+export function RivalBrief({ mine, opp }: { mine: Approach; opp: Club }) {
+  const hint = matchupHint(mine, opp.style);
+  const danger = dangerMan(opp);
+  return (
+    <div className="rival-brief">
+      <span className={`tac-pill tac-${hint.tone}`} title={hint.text}>{TACTIC_PILL[hint.tone]}</span>
+      <p className="rival-line">
+        Rival: {APPROACHES[opp.style].label} · {opp.formation}
+        {danger && <><span className="rival-sep" aria-hidden="true">|</span><span title={`Su jugador más peligroso: ${danger.name}`}>★ {danger.name.split(' ').slice(-1)[0]} ({danger.pos}, {danger.ovr})</span></>}
+      </p>
+    </div>
+  );
+}
+
+/** Racha de un club en su propia liga (los rivales europeos no tienen). */
+export function formOf(career: Career, id: string) {
+  const cl = career.clubs.find((x) => x.id === id);
+  return cl ? table(career, cl.division).find((r) => r.clubId === id)?.form ?? [] : [];
+}
+
+/** «Jornada 5 · Primera» o «Copa Meridional · Cuartos» para un partido ya empezado o jugado. */
+function matchLabel(career: Career, r: Pick<MatchResult, 'fixtureId' | 'md' | 'comp'>): string {
+  if (!r.comp) return `Jornada ${r.md} · ${DIVISION_NAME[userDivision(career)]}`;
+  const cup = career.cups.find((x) => x.id === r.comp);
+  const round = cup?.rounds.find((x) => x.ties.some((t) => t.id === r.fixtureId));
+  return `${cup?.name ?? 'Copa'} · ${round?.name ?? ''}`;
+}
+
 /** El jugador más peligroso del once probable del rival. */
 export function dangerMan(opp: Club): Player | undefined {
   return lineupPlayers(opp.squad, autoLineup(opp.squad, opp.formation)).filter((p): p is Player => !!p).sort((a, b) => b.ovr - a.ovr)[0];
@@ -50,7 +81,7 @@ export function Matchday({ career, result, onKickoff, onResume, onClose, onTacti
     body = <Live key="h2" career={career} r={result} from={45} end={result.events[result.events.length - 1].min} onClose={onClose} />;
   } else if (pending) {
     const live = pending.live;
-    const firstHalf = { events: live.events, home: live.home.clubId, away: live.away.clubId, md: live.meta.md } as MatchResult;
+    const firstHalf = { events: live.events, home: live.home.clubId, away: live.away.clubId, md: live.meta.md, fixtureId: live.meta.fixtureId, comp: live.meta.comp } as MatchResult;
     body = <Live key="h1" career={career} r={firstHalf} from={0} end={live.end} pauseAt={45} halftime={<Halftime career={career} live={live} onResume={onResume} />} onClose={onClose} />;
   } else {
     body = <Preview career={career} onKickoff={onKickoff} onClose={onClose} onTactics={onTactics} />;
@@ -69,31 +100,27 @@ function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; on
   const me = userClub(career);
   const home = fx.home === me.id;
   const opp = clubOf(career, home ? fx.away : fx.home);
-  const tbl = table(career);
-  const row = (id: string) => tbl.find((r) => r.clubId === id)!;
   const H = home ? me : opp, A = home ? opp : me;
   const iH = idxFor(career, H), iA = idxFor(career, A);
   const xi = lineupPlayers(me.squad, career.lineup);
   const slots = FORMATIONS[me.formation];
   const tired = xi.filter((p) => p && p.fitness < 75);
   const missing = xi.filter((p) => p?.out);
-  const danger = dangerMan(opp);
-  const hint = matchupHint(me.approach, opp.style);
 
   return (
     <div className="md-wrap">
       <Stadium club={H} className="md-stadium" />
       <div className="md-top">
-        <span className="kicker">Previa · Jornada {fx.md} · {LEAGUE_NAME}</span>
+        <span className="kicker">Previa · {fixtureLabel(career, fx)}</span>
         <button className="icon-btn" onClick={onClose} aria-label="Volver"><Icon name="close" /></button>
       </div>
       <div className="md-board pre">
-        <TeamBlock club={H} sub={positionLabel(career, H.id)} form={row(H.id).form} />
+        <TeamBlock club={H} sub={positionLabel(career, H.id)} form={formOf(career, H.id)} />
         <div className="md-center">
           <span className="md-vs">VS</span>
-          <span className="muted small">{H.stadium}</span>
+          <span className="muted small">{fx.neutral ? 'Campo neutral' : H.stadium}</span>
         </div>
-        <TeamBlock club={A} sub={positionLabel(career, A.id)} form={row(A.id).form} />
+        <TeamBlock club={A} sub={positionLabel(career, A.id)} form={formOf(career, A.id)} />
       </div>
       <div className="md-grid">
         <section className="md-panel">
@@ -103,15 +130,7 @@ function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; on
           <Compare label="Defensa" a={iH.def} b={iA.def} />
           <Compare label="Nivel del once" a={iH.overall} b={iA.overall} fmt={(v) => v.toFixed(1)} />
           <div className="scout">
-            <span className="label">Informe del rival</span>
-            <p>El {opp.name} suele jugar <b>{APPROACHES[opp.style].label.toLowerCase()}</b> · {opp.formation}.</p>
-            <p className={`scout-hint ${hint.tone}`}>Tu plan ({APPROACHES[me.approach].label.toLowerCase()}): {hint.text}.</p>
-            {danger && (
-              <div className="danger">
-                <PlayerFace p={danger} club={opp} size={44} />
-                <span>Peligro: <b>{danger.name}</b><br /><span className="muted small">{danger.pos} · {danger.ovr} de media</span></span>
-              </div>
-            )}
+            <RivalBrief mine={me.approach} opp={opp} />
           </div>
         </section>
         <section className="md-panel">
@@ -424,7 +443,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   return (
     <div className="md-wrap bc">
       <div className="md-top">
-        <span className="kicker">Jornada {r.md} · {LEAGUE_NAME} · {H.stadium}</span>
+        <span className="kicker">{matchLabel(career, r)} · {H.stadium}</span>
         {minute < stopAt && (
           <div className="speed" role="group" aria-label="Velocidad">
             {[1, 3, 8].map((s) => <button key={s} className={speed === s ? 'on' : ''} aria-pressed={speed === s} onClick={() => setSpeed(s)}>x{s}</button>)}
@@ -514,17 +533,27 @@ function Final({ career, r, onClose }: { career: Career; r: MatchResult; onClose
   const me = userClub(career);
   const home = r.home === me.id;
   const gf = home ? r.hg : r.ag, ga = home ? r.ag : r.hg;
-  const res = gf > ga ? 'win' : gf < ga ? 'loss' : 'draw';
+  // En una eliminatoria empatada mandan los penaltis
+  const pf = r.pens ? (home ? r.pens[0] : r.pens[1]) : 0, pa = r.pens ? (home ? r.pens[1] : r.pens[0]) : 0;
+  const res = gf > ga || (r.pens && pf > pa) ? 'win' : gf < ga || (r.pens && pf < pa) ? 'loss' : 'draw';
+  const cup = r.comp ? career.cups.find((x) => x.id === r.comp) : undefined;
+  const k = cup ? cup.rounds.findIndex((x) => x.ties.some((t) => t.id === r.fixtureId)) : -1;
   const report = career.news.find((n) => n.id === career.lastMatchId);
   const pending = career.narratives.some((n) => n.targetId === career.lastMatchId);
   const side = home ? 'home' : 'away';
   const mine = r.ratings.filter((x) => x.side === side);
   const theirs = r.ratings.filter((x) => x.side !== side).sort((a, b) => b.rating - a.rating).slice(0, 3);
-  const others = career.fixtures.filter((f) => f.md === r.md && f.id !== r.fixtureId);
+  const myDivision = new Set(career.clubs.filter((x) => x.division === me.division).map((x) => x.id));
+  const others = cup && k >= 0
+    ? cup.rounds[k].ties.filter((t) => t.id !== r.fixtureId).map((t) => ({ id: t.id, home: t.home, away: t.away, result: t.result }))
+    : career.fixtures.filter((f) => f.md === r.md && f.id !== r.fixtureId && myDivision.has(f.home));
   const pos = positionOf(career);
   const s = r.stats;
   const H = clubOf(career, r.home), A = clubOf(career, r.away);
-  const verdict = { win: 'Victoria', draw: 'Empate', loss: 'Derrota' }[res];
+  const verdict = r.pens ? (res === 'win' ? 'Pasa en los penaltis' : 'Fuera en los penaltis') : { win: 'Victoria', draw: 'Empate', loss: 'Derrota' }[res];
+  const where = cup && k >= 0
+    ? (res === 'win' ? (k === cup.rounds.length - 1 ? `¡Campeón de la ${cup.name}!` : `A ${cup.rounds[k + 1].name.toLowerCase()} de la ${cup.name}`) : `Eliminado de la ${cup.name}`)
+    : `${me.name} es ${pos}º en ${DIVISION_NAME[me.division]}`;
   const mvpRating = r.ratings.find((x) => x.id === r.mvp);
   const mvpClub = mvpRating?.side === 'home' ? H : A;
   const mvp = mvpRating && mvpClub.squad.find((p) => p.id === r.mvp);
@@ -533,7 +562,7 @@ function Final({ career, r, onClose }: { career: Career; r: MatchResult; onClose
     <div className="final">
       <div className={`verdict verdict-${res}`}>
         <b>{verdict}</b>
-        <span>{me.name} es {pos}º en la {LEAGUE_NAME}{career.phase === 'season_end' ? ' · Fin de temporada' : career.phase === 'fired' ? ' · La junta tiene algo que decirte' : ''}</span>
+        <span>{where}{r.pens ? ` · ${pf}-${pa} en los penaltis` : ''}{career.phase === 'season_end' ? ' · Fin de temporada' : career.phase === 'fired' ? ' · La junta tiene algo que decirte' : ''}</span>
         {mvp && (
           <span className="verdict-mvp">
             <PlayerFace p={mvp} club={mvpClub} size={40} />
@@ -570,14 +599,14 @@ function Final({ career, r, onClose }: { career: Career; r: MatchResult; onClose
             )}
           </section>
           <section className="md-panel">
-            <h3 className="label">Resto de la jornada</h3>
+            <h3 className="label">{cup ? 'Resto de la ronda' : 'Resto de la jornada'}</h3>
             <ul className="fixture-list compact">
               {others.map((f) => {
                 const h = clubOf(career, f.home), a = clubOf(career, f.away);
                 return (
                   <li key={f.id}>
                     <span className="fx-team fx-home">{h.short} <Crest club={h} size={18} /></span>
-                    <b className="fx-score">{f.result ? `${f.result.hg} - ${f.result.ag}` : '–'}</b>
+                    <b className="fx-score">{f.result ? `${f.result.hg} - ${f.result.ag}${'pens' in f.result && f.result.pens ? ' (p)' : ''}` : '–'}</b>
                     <span className="fx-team"><Crest club={a} size={18} /> {a.short}</span>
                   </li>
                 );

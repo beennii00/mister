@@ -1,4 +1,4 @@
-import type { Career, Club, Fixture, Player } from './types';
+import type { Career, Club, Cup, CupRound, CupTie, Division, Fixture, Player } from './types';
 import type { Rng } from './rng';
 
 export interface TableRow {
@@ -25,7 +25,13 @@ export function makeFixtures(clubIds: string[], rng: Rng, season: number): Fixtu
   return fixtures.sort((a, b) => a.md - b.md);
 }
 
-export const totalMatchdays = (c: Pick<Career, 'clubs'>) => (c.clubs.length - 1) * 2;
+/** Calendario de toda la Liga Meridional: cada división juega su propia liguilla en las mismas jornadas. */
+export const seasonFixtures = (clubs: Club[], rng: Rng, season: number) =>
+  ([1, 2] as Division[]).flatMap((d) => makeFixtures(clubs.filter((x) => x.division === d).map((x) => x.id), rng, season)).sort((a, b) => a.md - b.md);
+
+export const divisionClubs = (c: Pick<Career, 'clubs'>, d: Division) => c.clubs.filter((x) => x.division === d);
+/** Las dos divisiones tienen el mismo número de clubes: la temporada dura lo mismo en ambas. */
+export const totalMatchdays = (c: Pick<Career, 'clubs'>) => (divisionClubs(c, 1).length - 1) * 2;
 
 /** Clasificación derivada siempre de los resultados: nunca se desincroniza. */
 export function computeTable(clubIds: string[], fixtures: Fixture[]): TableRow[] {
@@ -45,27 +51,76 @@ export function computeTable(clubIds: string[], fixtures: Fixture[]): TableRow[]
   return out.sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.clubId.localeCompare(y.clubId));
 }
 
-export const table = (c: Career) => computeTable(c.clubs.map((x) => x.id), c.fixtures);
-export const positionOf = (c: Career, clubId = c.clubId) => table(c).findIndex((r) => r.clubId === clubId) + 1;
+export const club = (c: Pick<Career, 'clubs' | 'guests'>, id: string): Club => c.clubs.find((x) => x.id === id) ?? c.guests.find((x) => x.id === id)!;
+export const userClub = (c: Career) => club(c, c.clubId);
+export const userDivision = (c: Career): Division => userClub(c).division;
+/** Clasificación de una división (por defecto, la del usuario). */
+export const table = (c: Career, d: Division = userDivision(c)) => computeTable(divisionClubs(c, d).map((x) => x.id), c.fixtures);
+export const positionOf = (c: Career, clubId = c.clubId) => table(c, club(c, clubId).division).findIndex((r) => r.clubId === clubId) + 1;
 /** Antes de jugar, el orden de la tabla es alfabético: no es una posición real. */
 export const hasPlayed = (c: Career, clubId = c.clubId) => c.fixtures.some((f) => f.result && (f.home === clubId || f.away === clubId));
 export const positionLabel = (c: Career, clubId = c.clubId) => (hasPlayed(c, clubId) ? `${positionOf(c, clubId)}º` : '—');
-export const club = (c: Career, id: string): Club => c.clubs.find((x) => x.id === id)!;
-export const userClub = (c: Career) => club(c, c.clubId);
-export const nextFixture = (c: Career) => c.fixtures.find((f) => f.md === c.md && (f.home === c.clubId || f.away === c.clubId));
 
-export function topScorers(c: Career, n = 10): { player: Player; club: Club }[] {
-  return c.clubs
+/** Eliminatoria del usuario pendiente en esta jornada (se juega antes que la liga). */
+export function userCupTie(c: Career): { cup: Cup; round: CupRound; tie: CupTie } | undefined {
+  for (const cup of c.cups) {
+    for (const round of cup.rounds) {
+      if (round.md !== c.md) continue;
+      const tie = round.ties.find((t) => !t.result && (t.home === c.clubId || t.away === c.clubId));
+      if (tie) return { cup, round, tie };
+    }
+  }
+  return undefined;
+}
+
+/** Próximo partido del usuario: primero la eliminatoria de la jornada, si la hay; luego la liga. */
+export function nextFixture(c: Career): Fixture | undefined {
+  const cupTie = userCupTie(c);
+  if (cupTie) {
+    const { cup, round, tie } = cupTie;
+    return { id: tie.id, md: round.md, home: tie.home, away: tie.away, comp: cup.id, round: round.name, neutral: tie.neutral };
+  }
+  return c.fixtures.find((f) => f.md === c.md && !f.result && (f.home === c.clubId || f.away === c.clubId));
+}
+
+/** «Jornada 5 · Primera» o «Copa Meridional · Cuartos». */
+export function fixtureLabel(c: Career, f: Pick<Fixture, 'md' | 'comp' | 'round'>): string {
+  if (f.comp) return `${c.cups.find((x) => x.id === f.comp)?.name ?? 'Copa'} · ${f.round ?? ''}`;
+  return `Jornada ${f.md} · ${userDivision(c) === 1 ? 'Primera' : 'Segunda'}`;
+}
+
+export function topScorers(c: Career, n = 10, d: Division = userDivision(c)): { player: Player; club: Club }[] {
+  return divisionClubs(c, d)
     .flatMap((cl) => cl.squad.map((player) => ({ player, club: cl })))
     .filter((x) => x.player.season.goals > 0)
     .sort((a, b) => b.player.season.goals - a.player.season.goals || b.player.season.assists - a.player.season.assists)
     .slice(0, n);
 }
 
-export function objectiveLabel(target: number): string {
+/** Zona de la tabla: en 1ª, título, Europa y descenso; en 2ª, título y ascenso. */
+export function zoneOf(d: Division, pos: number, n: number): 'champ' | 'eu' | 'up' | 'rel' | 'mid' {
+  if (pos === 1) return 'champ';
+  if (d === 1) return pos <= 4 ? 'eu' : pos > n - 2 ? 'rel' : 'mid';
+  return pos <= 2 ? 'up' : 'mid';
+}
+
+/** Escalones de objetivo de la junta en cada división. */
+export const OBJ_STEPS: Record<Division, number[]> = { 1: [1, 3, 4, 6, 8], 2: [1, 2, 4, 6, 8] };
+
+export function objectiveLabel(target: number, d: Division = 1): string {
+  if (d === 2) {
+    if (target <= 1) return 'Ganar la Segunda';
+    if (target <= 2) return 'Subir a Primera (top 2)';
+    if (target <= 4) return 'Pelear el ascenso (top 4)';
+    if (target <= 6) return 'Mitad alta (top 6)';
+    return 'Evitar la cola (top 8)';
+  }
   if (target <= 1) return 'Ganar la liga';
   if (target <= 3) return 'Terminar en el podio';
   if (target <= 4) return 'Plaza europea (top 4)';
   if (target <= 6) return 'Mitad alta (top 6)';
   return 'Evitar el descenso';
 }
+
+/** El objetivo actual de la junta, en palabras. */
+export const objectiveText = (c: Career) => objectiveLabel(c.board.target, userDivision(c));

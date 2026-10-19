@@ -303,6 +303,7 @@ export function finishMatch(live: LiveMatch, clubs: MatchClubs, rng: Rng): Match
     subs: [...H.subs.map((s) => ({ side: 'home' as const, ...s })), ...A.subs.map((s) => ({ side: 'away' as const, ...s }))],
     approaches: { home: [H.openingApproach, H.approach], away: [A.openingApproach, A.approach] },
     friendly: live.meta.friendly,
+    ...(live.meta.comp ? { comp: live.meta.comp } : {}),
   };
 }
 

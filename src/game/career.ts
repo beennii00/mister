@@ -1,16 +1,17 @@
 // Orquestación de la carrera: creación, jornadas y consecuencias.
-import type { Career, Club, Difficulty, HalftimeChange, LiveMatch, MatchResult, Player } from './types';
-import { DIFFICULTY, INITIAL_LEAGUE, RESERVE, makeClub, profile, roundMoney } from './data';
-import { club, makeFixtures, nextFixture, objectiveLabel, positionOf, table, totalMatchdays, userClub } from './league';
+import type { Career, Club, Cup, CupRound, CupTie, Difficulty, HalftimeChange, LiveMatch, MatchResult, Player } from './types';
+import { DIFFICULTY, INITIAL_LEAGUE, SECOND_DIVISION, makeClub, profile, roundMoney } from './data';
+import { club, nextFixture, objectiveText, positionOf, seasonFixtures, table, totalMatchdays, userClub } from './league';
+import { CUP_PRIZE, advanceCup, createCups, penalties } from './cups';
 import { APPROACHES, autoLineup, clubStrength } from './team';
 import { aiApproach, applyHalftime, autoHalftime, buildSheet, finishMatch, playMinutes, simulateMatch, startMatch, type MatchClubs, type Side } from './sim';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, wageBill } from './common';
+import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, money, moraleAll, wageBill } from './common';
 import { breakoutText, financeText, leaderText, matchReport, moodFrom, type MatchFacts } from './narrative';
 import { generateMarket, maybeIncomingOffer } from './transfers';
 import { maybeTriggerEvent } from './events';
 import { checkChallenges, newChallenges } from './progression';
-import { aiTransferWindow, finishSeason } from './season';
+import { aiTransferWindow, finishSeason, leaguePositions } from './season';
 import { memoryFacts, trackPromises } from './promises';
 
 export { SCHEMA as SAVE_VERSION } from './migrations';
@@ -23,7 +24,7 @@ export function createCareer(o: NewCareerOptions): Career {
   const diff = DIFFICULTY[o.difficulty];
   const perks = o.perks ?? [];
   const fin = profile(o.clubId).playable!;
-  const clubs = INITIAL_LEAGUE.map((id) => makeClub(rng, id, diff.ai));
+  const clubs = [...INITIAL_LEAGUE, ...SECOND_DIVISION].map((id) => makeClub(rng, id, diff.ai));
   const balance = roundMoney(fin.budget * diff.budget * (perks.includes('mecenas') ? 1.15 : 1));
   const c: Career = {
     version: SCHEMA,
@@ -38,8 +39,9 @@ export function createCareer(o: NewCareerOptions): Career {
     md: 1,
     phase: 'season',
     clubs,
-    reserveClubs: [...RESERVE],
-    fixtures: makeFixtures(clubs.map((x) => x.id), rng, 1),
+    guests: [],
+    cups: [],
+    fixtures: seasonFixtures(clubs, rng, 1),
     results: [],
     lineup: [],
     balance,
@@ -52,9 +54,9 @@ export function createCareer(o: NewCareerOptions): Career {
     market: [],
     offers: [],
     challenges: [],
-    stats: { wins: 0, draws: 0, losses: 0, streak: 0, unbeaten: 0, bestStreak: 0, signedU21: 0, profitSales: 0, bigWins: 0, top3: 0, titles: 0, overObjective: 0, seasonsDone: 0, maxBalance: balance, midTableSierra: 0 },
+    stats: { wins: 0, draws: 0, losses: 0, streak: 0, unbeaten: 0, bestStreak: 0, signedU21: 0, profitSales: 0, bigWins: 0, top3: 0, titles: 0, overObjective: 0, seasonsDone: 0, maxBalance: balance, midTableSierra: 0, cups: 0, euroTitles: 0, promotions: 0 },
     seasonLog: { beatLeader: 0, boldPress: 0 },
-    mods: { loanPerMd: 0, loanLeft: 0, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, stadiumNamed: false, devPlans: {} },
+    mods: { loanPerMd: 0, loanLeft: 0, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, stadiumNamed: false, devPlans: {}, cupBonus: 0 },
     history: [],
     narratives: [],
     perks,
@@ -65,15 +67,16 @@ export function createCareer(o: NewCareerOptions): Career {
   ensureLineup(c);
   c.market = generateMarket(c, rng);
   c.challenges = newChallenges(c, rng);
+  Object.assign(c, createCups(c, rng));
   const cl = userClub(c);
   const welcome = {
     title: `${c.manager}, nuevo entrenador de ${cl.name}`,
-    body: `${cl.name} ha presentado a ${c.manager} como nuevo míster. La junta le exige un objetivo claro: ${objectiveLabel(c.board.target).toLowerCase()}. Presupuesto disponible: ${fmtMoney(balance)}.\n\n«${fin.story}»`,
+    body: `${cl.name} ha presentado a ${c.manager} como nuevo míster. La junta le exige un objetivo claro: ${objectiveText(c).toLowerCase()}. Presupuesto disponible: ${fmtMoney(balance)}.\n\n«${fin.story}»`,
     quote: { text: 'Vengo a trabajar, no a prometer. El escudo merece un equipo que compita cada domingo.', by: c.manager },
   };
   addNews(c, 'junta', welcome, 'neu', {
     kind: 'noticia',
-    facts: { tema: 'presentación del nuevo entrenador', club: cl.name, mister: c.manager, ciudad: cl.city, estadio: cl.stadium, objetivo: objectiveLabel(c.board.target), presupuesto: fmtMoney(balance), historia: fin.story, dificultad: diff.label },
+    facts: { tema: 'presentación del nuevo entrenador', club: cl.name, mister: c.manager, ciudad: cl.city, estadio: cl.stadium, objetivo: objectiveText(c), presupuesto: fmtMoney(balance), historia: fin.story, dificultad: diff.label },
   });
   c.seed = rng.state;
   return c;
@@ -158,7 +161,7 @@ function kickoffInPlace(c: Career): LiveMatch {
     if (cl.id === c.clubId) return buildSheet(cl, c.lineup, cl.formation, cl.approach);
     return buildSheet(cl, autoLineup(cl.squad, cl.formation), cl.formation, aiApproach(cl, clubStrength(cl.squad, cl.formation), clubStrength(opp.squad, opp.formation), isHome, rng), c.mods.oppBoost);
   };
-  const live = startMatch(sheet(H, A, true), sheet(A, H, false), rng, { season: c.season, md: c.md, fixtureId: f.id });
+  const live = startMatch(sheet(H, A, true), sheet(A, H, false), rng, { season: c.season, md: c.md, fixtureId: f.id, ...(f.comp ? { comp: f.comp } : {}), ...(f.neutral ? { neutral: true } : {}) });
   const clubs = { home: H, away: A };
   playMinutes(live, clubs, rng, 45);
   // El rival decide su descanso antes que tú: verás sus cambios al elegir los tuyos.
@@ -195,6 +198,139 @@ export function playMatchday(career: Career, halftime: 'auto' | HalftimeChange =
 
 export interface QuickSim { career: Career; results: MatchResult[]; stop: 'decision' | 'offer' | 'season_end' | 'fired' | 'limit' }
 
+/** Recuento oficial de resultados (liga y copas): victorias, rachas y goleadas. */
+function tallyResult(c: Career, gf: number, ga: number) {
+  const s = c.stats;
+  if (gf > ga) { s.wins++; s.streak = Math.max(0, s.streak) + 1; s.unbeaten++; }
+  else if (gf < ga) { s.losses++; s.streak = Math.min(0, s.streak) - 1; s.unbeaten = 0; }
+  else { s.draws++; s.streak = 0; s.unbeaten++; }
+  s.bestStreak = Math.max(s.bestStreak, s.streak);
+  if (gf - ga >= 4) s.bigWins++;
+}
+
+/** Recuperación a medias tras un partido entre semana. */
+function midweekRecovery(clubs: Club[]) {
+  for (const cl of clubs) for (const p of cl.squad) p.fitness = clamp(Math.round(p.fitness + (100 - p.fitness) * 0.3), 30, 100);
+}
+
+function findTie(c: Career, id: string): { cup: Cup; round: CupRound; k: number; tie: CupTie } | undefined {
+  for (const cup of c.cups) for (const [k, round] of cup.rounds.entries()) {
+    const tie = round.ties.find((t) => t.id === id);
+    if (tie) return { cup, round, k, tie };
+  }
+  return undefined;
+}
+
+/** Cierra una eliminatoria: si hay empate, penaltis. */
+function settleTie(tie: CupTie, hg: number, ag: number, rng: Rng) {
+  const pens = hg === ag ? penalties(rng) : undefined;
+  tie.result = { hg, ag, ...(pens ? { pens } : {}) };
+  tie.winner = hg > ag || (pens && pens[0] > pens[1]) ? tie.home : tie.away;
+}
+
+/** Simula las eliminatorias de una ronda que no son del usuario. */
+function playCupRoundAI(c: Career, cup: Cup, round: CupRound, rng: Rng) {
+  const played: Club[] = [];
+  for (const tie of round.ties.filter((t) => !t.result)) {
+    const H = club(c, tie.home), A = club(c, tie.away);
+    const sH = clubStrength(H.squad, H.formation), sA = clubStrength(A.squad, A.formation);
+    const r = simulateMatch(
+      buildSheet(H, autoLineup(H.squad, H.formation), H.formation, aiApproach(H, sH, sA, !tie.neutral, rng)),
+      buildSheet(A, autoLineup(A.squad, A.formation), A.formation, aiApproach(A, sA, sH, false, rng)),
+      rng, { season: c.season, md: round.md, fixtureId: tie.id, comp: cup.id, ...(tie.neutral ? { neutral: true } : {}) },
+    );
+    settleTie(tie, r.hg, r.ag, rng);
+    applyMatch(c, r, H, A);
+    played.push(H, A);
+  }
+  midweekRecovery(played.filter((x) => x.id !== c.clubId));
+}
+
+/** Sortea la ronda siguiente y anuncia campeones y emparejamientos del usuario. */
+function advanceAndAnnounce(c: Career, cup: Cup, rng: Rng) {
+  const hadChampion = !!cup.champion;
+  const drawn = advanceCup(c, cup, rng);
+  const me = c.clubId;
+  if (drawn) {
+    const tie = drawn.ties.find((t) => t.home === me || t.away === me);
+    if (tie) {
+      const rival = club(c, tie.home === me ? tie.away : tie.home);
+      addNews(c, 'liga', { title: `Sorteo de la ${cup.name}: ${drawn.name.toLowerCase()} ante el ${rival.name}`, body: `${club(c, tie.home).name} contra ${club(c, tie.away).name}${tie.neutral ? ' en campo neutral' : ''}, entre semana antes de la jornada ${drawn.md}.` }, 'neu');
+    }
+  }
+  if (!hadChampion && cup.champion && cup.champion !== me) {
+    addNews(c, 'liga', { title: `El ${club(c, cup.champion).name} gana la ${cup.name}`, body: `El ${club(c, cup.champion).name} levanta el trofeo tras imponerse en la final.` }, 'neu');
+  }
+}
+
+/** Rondas de copa de esta jornada en las que no juega el usuario. */
+function settleCupRounds(c: Career, rng: Rng) {
+  for (const cup of c.cups) {
+    for (const round of cup.rounds) {
+      if (round.md > c.md || !round.ties.some((t) => !t.result)) continue;
+      playCupRoundAI(c, cup, round, rng);
+      advanceAndAnnounce(c, cup, rng);
+    }
+  }
+}
+
+const ROUND_TO: Record<string, string> = { Octavos: 'los octavos', Cuartos: 'los cuartos', Semifinal: 'semifinales', Final: 'la final' };
+
+/** Partido de copa del usuario ya jugado: resultado, premios, crónica y el resto de la ronda. */
+function completeCupTie(c: Career, r: MatchResult, rng: Rng): MatchdayOutcome {
+  const { cup, round, k, tie } = findTie(c, r.fixtureId)!;
+  const H = club(c, tie.home), A = club(c, tie.away);
+  settleTie(tie, r.hg, r.ag, rng);
+  if (tie.result!.pens) r.pens = tie.result!.pens;
+  applyMatch(c, r, H, A);
+  c.results.push(r);
+  midweekRecovery([H, A]);
+
+  const me = userClub(c);
+  const home = tie.home === c.clubId;
+  const gf = home ? r.hg : r.ag, ga = home ? r.ag : r.hg;
+  const won = tie.winner === c.clubId;
+  const final = k === cup.rounds.length - 1;
+  const opp = home ? A : H;
+  tallyResult(c, gf, ga);
+
+  const fin = finances(c);
+  if (home && !tie.neutral) money(c, roundMoney(fin.gate * 0.8), `Taquilla · ${cup.name}`);
+  if (won) {
+    money(c, CUP_PRIZE[cup.id][k], `${cup.name}: ${final ? 'campeón' : `supera ${round.name.toLowerCase()}`}`);
+    if (c.mods.cupBonus) { money(c, -c.mods.cupBonus, 'Prima a la plantilla por pasar de ronda'); moraleAll(c, 3); }
+    fans(c, final ? (cup.id === 'europa' ? 12 : 8) : 2);
+    board(c, final ? (cup.id === 'europa' ? 12 : 8) : 1);
+    if (final) { if (cup.id === 'copa') c.stats.cups++; else c.stats.euroTitles++; }
+  } else {
+    fans(c, -2);
+    board(c, cup.id === 'copa' && opp.division > me.division ? -5 : -1);
+  }
+  c.mods.cupBonus = 0;
+
+  // Resto de la ronda y sorteo de la siguiente
+  playCupRoundAI(c, cup, round, rng);
+  advanceAndAnnounce(c, cup, rng);
+
+  const scorers = r.events.filter((e) => e.type === 'gol' && (e.side === 'home') === home).map((e) => e.player!);
+  const score = `${H.name} ${r.hg}-${r.ag} ${A.name}${r.pens ? ` (${r.pens[0]}-${r.pens[1]} en los penaltis)` : ''}`;
+  const next = cup.rounds[k + 1];
+  const title = won
+    ? (final ? `¡${me.name}, campeón de la ${cup.name}!` : `${me.name} se mete en ${ROUND_TO[next.name] ?? next.name} de la ${cup.name}`)
+    : `${me.name} cae en ${round.name.toLowerCase()} de la ${cup.name}`;
+  const body = [
+    `${cup.name} · ${round.name}: ${score}.`,
+    scorers.length ? `Goles de ${[...new Set(scorers)].join(', ')}.` : '',
+    won ? (final ? 'Noche histórica: el trofeo viaja a las vitrinas del club.' : `El club ingresa ${fmtMoney(CUP_PRIZE[cup.id][k])} por pasar de ronda.`) : 'Se acabó el sueño de la copa esta temporada.',
+  ].filter(Boolean).join(' ');
+  const item = addNews(c, 'cronica', { title, body }, won ? 'pos' : 'neg');
+  c.lastMatchId = item.id;
+
+  ensureLineup(c);
+  c.seed = rng.state;
+  return { career: c, result: r };
+}
+
 /** Simula jornadas hasta la próxima decisión importante: un evento, una oferta, el final o una destitución. */
 export function simulateUntilDecision(career: Career, max = 99): QuickSim {
   let c = career;
@@ -215,6 +351,7 @@ export function simulateUntilDecision(career: Career, max = 99): QuickSim {
 }
 
 function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOutcome {
+  if (userRes.comp) return completeCupTie(c, userRes, rng);
   const before = table(c);
   const leaderId = c.md > 1 ? before[0].clubId : undefined;
   const strength = new Map(c.clubs.map((x) => [x.id, clubStrength(x.squad, x.formation)]));
@@ -233,9 +370,10 @@ function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOu
     f.result = { hg: r.hg, ag: r.ag };
     applyMatch(c, r, H, A);
   }
+  settleCupRounds(c, rng);
 
   // Recuperación física, bajas cumplidas y moral de la IA
-  for (const cl of c.clubs) {
+  for (const cl of [...c.clubs, ...c.guests]) {
     const isUser = cl.id === c.clubId;
     for (const p of cl.squad) {
       const rec = 0.55 - (isUser && c.mods.staffCuts ? 0.15 : 0);
@@ -258,12 +396,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   const me = userClub(c);
   const { home, gf, ga, res } = resultOf(r, c.clubId);
   const opp = club(c, home ? r.away : r.home);
-  const s = c.stats;
-  if (res === 'W') { s.wins++; s.streak = Math.max(0, s.streak) + 1; s.unbeaten++; }
-  else if (res === 'L') { s.losses++; s.streak = Math.min(0, s.streak) - 1; s.unbeaten = 0; }
-  else { s.draws++; s.streak = 0; s.unbeaten++; }
-  s.bestStreak = Math.max(s.bestStreak, s.streak);
-  if (res === 'W' && gf - ga >= 4) s.bigWins++;
+  tallyResult(c, gf, ga);
   if (res === 'W' && opp.id === leaderId) c.seasonLog.beatLeader++;
 
   if (c.mods.pressBold) {
@@ -277,7 +410,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   const fin = finances(c);
   const total = totalMatchdays(c);
   if (home) money(c, roundMoney(fin.gate * (0.7 + (c.fans / 100) * 0.45) * (c.mods.stadiumNamed ? 0.9 : 1)), `Taquilla J${c.md}`);
-  money(c, roundMoney((fin.sponsor + fin.tv) / total), `TV y patrocinio J${c.md}`);
+  money(c, roundMoney(((fin.sponsor + fin.tv) * incomeFactor(c)) / total), `TV y patrocinio J${c.md}`);
   money(c, -roundMoney(wageBill(c) / total), `Salarios J${c.md}`);
   if (c.mods.loanLeft > 0) {
     money(c, -c.mods.loanPerMd, `Cuota del préstamo J${c.md}`);
@@ -318,7 +451,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
     posesion: r.stats.possession[home ? 0 : 1], tiros: r.stats.shots[home ? 0 : 1], tirosRival: r.stats.shots[home ? 1 : 0],
     xg: r.stats.xg[home ? 0 : 1], xgRival: r.stats.xg[home ? 1 : 0],
     expulsados: r.events.filter((e) => e.type === 'roja' && e.side === mySide).map((e) => e.player!),
-    racha: c.stats.streak, posicion: pos, jornada: c.md, totalJornadas: total, objetivo: objectiveLabel(c.board.target), mister: c.manager,
+    racha: c.stats.streak, posicion: pos, jornada: c.md, totalJornadas: total, objetivo: objectiveText(c), mister: c.manager,
     remontada: res === 'W' && trailed, golTardio: res !== 'L' && !!lastOurs && lastOurs.min >= 85,
     joyaGoleadora: young ? { jugador: young.name, edad: young.age, golesTemporada: young.season.goals } : undefined,
     confianzaJunta: Math.round(c.board.confidence), animo: mood,
@@ -351,7 +484,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   c.offers = c.offers.filter((o) => o.expiresMd > c.md);
   c.md++;
   if (c.md % 6 === 0) c.market = generateMarket(c, rng);
-  if (c.md === Math.floor(total / 2) + 1) aiTransferWindow(c, rng, 'invierno', new Map(table(c).map((r, i) => [r.clubId, i + 1])));
+  if (c.md === Math.floor(total / 2) + 1) aiTransferWindow(c, rng, 'invierno', leaguePositions(c));
 
   if (c.md > total) {
     c.events = [];

@@ -1,12 +1,12 @@
 // Eventos con decisiones. Cada opción modifica el estado real de la carrera.
-import type { Career, EffectTag, EventChoice, GameEvent, NewsKind, Player } from './types';
-import { GIANT_CLUBS, baseWage, playerValue, roundMoney } from './data';
-import { club, nextFixture, objectiveLabel, positionOf, table, totalMatchdays, userClub } from './league';
+import type { Career, EffectTag, EventChoice, GameEvent, NewsKind, Player, Position } from './types';
+import { GIANT_CLUBS, assignNumbers, baseWage, makePlayer, playerValue, roundMoney } from './data';
+import { OBJ_STEPS, club, nextFixture, objectiveLabel, objectiveText, positionOf, table, totalMatchdays, userClub, userCupTie, userDivision } from './league';
 import { APPROACHES, FORMATIONS, autoLineup, effRating, posPenalty } from './team';
 import { buildSheet, simulateMatch, aiApproach } from './sim';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne } from './common';
-import { executeSale, maybeIncomingOffer, sellBlocker } from './transfers';
+import { MAX_SQUAD, executeSale, maybeIncomingOffer, sellBlocker, squadRef } from './transfers';
 import { marketHasUpgrade, memoryFacts, promiseBlocker, promiseNoSell, promisePlayingTime, promisePoints, promiseSigning, promiseTag, trustNote, trusted, weakestLine } from './promises';
 
 interface Draft { kicker: string; title: string; body: string; playerId?: string; data: Record<string, number | string>; choices: EventChoice[] }
@@ -38,7 +38,10 @@ const lastResults = (c: Career, n: number) =>
     const gf = home ? r.hg : r.ag, ga = home ? r.ag : r.hg;
     return gf > ga ? 'W' : gf < ga ? 'L' : 'D';
   });
-const OBJ_STEPS = [1, 3, 4, 6, 8];
+/** Objetivo en palabras, en la división del usuario. */
+const objOf = (c: Career, t: number) => objectiveLabel(t, userDivision(c));
+/** Titulares disponibles ahora mismo. */
+const starters = (c: Career) => c.lineup.map((id) => findP(c, id ?? undefined)).filter((p): p is Player => !!p && !p.out);
 
 const DEFS: EventDef[] = [
   {
@@ -92,7 +95,7 @@ const DEFS: EventDef[] = [
   {
     id: 'canterano_minutos', news: 'cantera', cooldown: 6,
     headlines: (_c, _ev, who) => ({ titular: `${who} se gana la titularidad`, plan: `${who} estrena un plan de trabajo a medida`, prometer: `El míster promete minutos a ${who}`, paciencia: `El míster pide paciencia a ${who}` }),
-    weight: (c) => (youngCandidates(c).length && c.md >= 2 ? 1 : 0),
+    weight: (c) => (youngCandidates(c).length && c.md >= 2 ? 0.6 : 0),
     create(c, rng) {
       const p = rng.weighted(youngCandidates(c), (x) => x.pot - x.ovr);
       return {
@@ -187,8 +190,8 @@ const DEFS: EventDef[] = [
   },
   {
     id: 'junta_objetivo', news: 'junta', cooldown: 99,
-    headlines: (_c, ev) => (ev.data.mode === 'subir'
-      ? { aceptar: `El míster recoge el guante: ${objectiveLabel(Number(ev.data.nt)).toLowerCase()}`, rechazar: 'El míster frena a la junta y mantiene el objetivo' }
+    headlines: (c, ev) => (ev.data.mode === 'subir'
+      ? { aceptar: `El míster recoge el guante: ${objOf(c, Number(ev.data.nt)).toLowerCase()}`, rechazar: 'El míster frena a la junta y mantiene el objetivo' }
       : { aceptar: 'La junta rebaja el objetivo y recorta el presupuesto', rechazar: 'El míster mantiene el objetivo pese a la mala racha' }),
     weight(c) {
       if (c.md < 7 || c.md > 12) return 0;
@@ -197,27 +200,28 @@ const DEFS: EventDef[] = [
     },
     create(c): Draft {
       const p = positionOf(c), t = c.board.target;
-      const idx = OBJ_STEPS.findIndex((x) => x >= t);
+      const steps = OBJ_STEPS[userDivision(c)];
+      const idx = steps.findIndex((x) => x >= t);
       if (p <= t - 2) {
-        const nt = OBJ_STEPS[Math.max(0, idx - 1)];
+        const nt = steps[Math.max(0, idx - 1)];
         return {
           kicker: 'Junta directiva · Objetivos', title: 'La junta sube el listón',
-          body: `Vais ${p}º y el consejo está encantado. Proponen ampliar el objetivo a «${objectiveLabel(nt)}» con una prima un 50% mayor si lo consigues. Rechazarlo se leería como falta de ambición.`,
+          body: `Vais ${p}º y el consejo está encantado. Proponen ampliar el objetivo a «${objOf(c, nt)}» con una prima un 50% mayor si lo consigues. Rechazarlo se leería como falta de ambición.`,
           data: { mode: 'subir', nt },
           choices: [
-            { id: 'aceptar', label: 'Aceptar el reto', desc: 'Más presión, más recompensa.', effects: [neu(`Objetivo: ${objectiveLabel(nt)}`), pos('Prima de objetivo +50%'), pos('Junta +5')] },
+            { id: 'aceptar', label: 'Aceptar el reto', desc: 'Más presión, más recompensa.', effects: [neu(`Objetivo: ${objOf(c, nt)}`), pos('Prima de objetivo +50%'), pos('Junta +5')] },
             { id: 'rechazar', label: 'Mantener el objetivo actual', desc: 'Prudencia ante todo.', effects: [neg('Junta −6')] },
           ],
         };
       }
-      const nt = OBJ_STEPS[Math.min(OBJ_STEPS.length - 1, idx + 1)];
+      const nt = steps[Math.min(steps.length - 1, idx + 1)];
       const cut = roundMoney(Math.max(300_000, finances(c).budget * 0.08));
       return {
         kicker: 'Junta directiva · Objetivos', title: 'La junta rebaja las expectativas',
-        body: `Con el equipo ${p}º, el consejo propone rebajar el objetivo a «${objectiveLabel(nt)}» a cambio de recortar ${fmtMoney(cut)} del presupuesto. Mantener el objetivo actual supone seguir con la soga al cuello.`,
+        body: `Con el equipo ${p}º, el consejo propone rebajar el objetivo a «${objOf(c, nt)}» a cambio de recortar ${fmtMoney(cut)} del presupuesto. Mantener el objetivo actual supone seguir con la soga al cuello.`,
         data: { mode: 'bajar', nt, cut },
         choices: [
-          { id: 'aceptar', label: 'Aceptar el nuevo objetivo', desc: 'Respiras, pero pierdes recursos.', effects: [neu(`Objetivo: ${objectiveLabel(nt)}`), neg(`−${fmtMoney(cut)}`), pos('Junta +3')] },
+          { id: 'aceptar', label: 'Aceptar el nuevo objetivo', desc: 'Respiras, pero pierdes recursos.', effects: [neu(`Objetivo: ${objOf(c, nt)}`), neg(`−${fmtMoney(cut)}`), pos('Junta +3')] },
           { id: 'rechazar', label: 'Mantener el objetivo y la presión', desc: 'Confías en remontar.', effects: [neg('Junta −2'), pos('Vestuario +3: valoran tu ambición')] },
         ],
       };
@@ -225,10 +229,10 @@ const DEFS: EventDef[] = [
     resolve(c, ev, choice) {
       const nt = Number(ev.data.nt);
       if (ev.data.mode === 'subir') {
-        if (choice === 'aceptar') { c.board.target = nt; c.mods.bonusMult = 1.5; board(c, 5); return `Nuevo objetivo: ${objectiveLabel(nt).toLowerCase()}. El palco sueña.`; }
+        if (choice === 'aceptar') { c.board.target = nt; c.mods.bonusMult = 1.5; board(c, 5); return `Nuevo objetivo: ${objOf(c, nt).toLowerCase()}. El palco sueña.`; }
         board(c, -6); return 'La junta toma nota de tu prudencia. No le ha gustado.';
       }
-      if (choice === 'aceptar') { c.board.target = nt; money(c, -Number(ev.data.cut), 'Recorte presupuestario'); board(c, 3); return `Objetivo rebajado a ${objectiveLabel(nt).toLowerCase()}, con recorte incluido.`; }
+      if (choice === 'aceptar') { c.board.target = nt; money(c, -Number(ev.data.cut), 'Recorte presupuestario'); board(c, 3); return `Objetivo rebajado a ${objOf(c, nt).toLowerCase()}, con recorte incluido.`; }
       board(c, -2); moraleAll(c, 3); return 'Mantienes el reto. El vestuario agradece la confianza.';
     },
   },
@@ -270,7 +274,7 @@ const DEFS: EventDef[] = [
   {
     id: 'joven_explota', news: 'cantera', cooldown: 7,
     headlines: (_c, _ev, who) => ({ renovar: `El club blinda a ${who} con un contrato largo`, escaparate: `La cotización de ${who} se dispara`, calma: `${who} sigue trabajando en silencio` }),
-    weight: (c) => (squad(c).some((p) => p.age <= 21 && p.pot - p.ovr >= 5) ? 0.8 : 0),
+    weight: (c) => (squad(c).some((p) => p.age <= 21 && p.pot - p.ovr >= 5) ? 0.45 : 0),
     create(c, rng) {
       const p = rng.weighted(squad(c).filter((x) => x.age <= 21 && x.pot - x.ovr >= 5), (x) => x.pot - x.ovr);
       const gain = Math.min(rng.int(3, 5), p.pot - p.ovr + 2);
@@ -396,7 +400,7 @@ const DEFS: EventDef[] = [
       const q = s <= -2
         ? `¿Se siente cuestionado tras ${-s} derrotas seguidas? ¿Qué le dice a la afición antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}?`
         : s >= 3
-          ? `Llevan ${s} victorias seguidas. ¿Es ${userClub(c).name} candidato a algo más que «${objectiveLabel(c.board.target).toLowerCase()}»?`
+          ? `Llevan ${s} victorias seguidas. ¿Es ${userClub(c).name} candidato a algo más que «${objectiveText(c).toLowerCase()}»?`
           : `El próximo rival es el ${opp.name}, ${oppPos}º en la tabla. ¿Qué partido espera?`;
       const pressing = c.stats.streak <= -1 || positionOf(c) > c.board.target;
       return {
@@ -512,6 +516,373 @@ const DEFS: EventDef[] = [
       if (choice === 'aceptar') { money(c, amount, 'Patrocinio (con cláusula)'); c.mods.sponsorClause = Number(ev.data.penalty); return 'Contrato firmado. Ahora toca cumplir.'; }
       if (choice === 'naming') { money(c, roundMoney(amount * 1.6), 'Naming del estadio'); fans(c, -10); c.mods.stadiumNamed = true; return `${userClub(c).stadium} tendrá apellido comercial. En la grada ya hay pancartas en contra.`; }
       board(c, 2); return 'La junta valora la estabilidad.';
+    },
+  },
+
+  // ——— Vestuario y personalidades ———
+  {
+    id: 'filtracion', news: 'vestuario', cooldown: 12,
+    weight: (c) => (c.md >= 4 ? 0.5 : 0),
+    headlines: () => ({ investigar: 'El míster busca al topo del vestuario', proteger: 'El míster cierra filas tras la filtración', desmentir: 'El míster desmiente la filtración ante la prensa' }),
+    create() {
+      return {
+        kicker: 'Vestuario · Filtración', title: 'Tu charla táctica, en la portada de un diario',
+        body: 'La charla previa al último partido aparece palabra por palabra en la prensa: alineación, consignas y hasta tus reproches. Alguien del vestuario habla más de la cuenta.',
+        data: {},
+        choices: [
+          { id: 'investigar', label: 'Buscar al topo', desc: 'Móviles fuera y cero confianza hasta que aparezca.', effects: [neg('Vestuario −4'), pos('Junta +3')] },
+          { id: 'proteger', label: 'Cerrar filas', desc: 'El grupo es lo primero: no habrá caza de brujas.', effects: [pos('Vestuario +3'), neg('Junta −2')] },
+          { id: 'desmentir', label: 'Desmentirlo en público', desc: 'Lo niegas todo y señalas a la prensa.', effects: [pos('Afición +3'), neg('Junta −1')] },
+        ],
+      };
+    },
+    resolve(c, _ev, choice) {
+      if (choice === 'investigar') { moraleAll(c, -4); board(c, 3); return 'Nadie confiesa, pero el mensaje está claro: lo que se dice dentro, se queda dentro.'; }
+      if (choice === 'proteger') { moraleAll(c, 3); board(c, -2); return 'El vestuario agradece que no busques culpables. En el palco esperaban mano dura.'; }
+      fans(c, 3); board(c, -1);
+      return 'La grada compra tu versión; la junta sabe que la filtración existió.';
+    },
+  },
+  {
+    id: 'pelea_entreno', news: 'vestuario', cooldown: 10,
+    weight: (c) => (c.md >= 3 && starters(c).length >= 2 ? 0.5 : 0),
+    headlines: (_c, ev) => ({ sancionar: `El míster aparta a ${ev.data.a} y ${ev.data.b} tras la pelea`, mediar: `${ev.data.a} y ${ev.data.b} firman la paz`, multar: `Multa ejemplar para ${ev.data.a} y ${ev.data.b}` }),
+    create(c, rng) {
+      const [a, b] = rng.shuffle(starters(c)).slice(0, 2);
+      const fine = roundMoney(Math.max(20_000, (a.wage + b.wage) * 0.05));
+      return {
+        kicker: 'Vestuario · Conflicto', title: `${a.name} y ${b.name} llegan a las manos`, playerId: a.id,
+        body: `Un balón dividido en el entrenamiento acaba en empujones y algo más entre ${a.name} y ${b.name}, dos titulares. El vestuario mira al banquillo antes del próximo partido.`,
+        data: { aId: a.id, bId: b.id, a: a.name, b: b.name, fine },
+        choices: [
+          { id: 'sancionar', label: 'Apartarlos un partido', desc: 'Disciplina por encima de todo, aunque cueste puntos.', effects: [neg('Ambos fuera 1 partido'), neg('Su moral −8'), pos('Junta +3')] },
+          { id: 'mediar', label: 'Sentarlos a hablar', desc: 'Una conversación larga en el despacho. Puede que no baste.', effects: [pos('Su moral +4'), neg('35%: siguen tensos (peor forma)')] },
+          { id: 'multar', label: 'Multa económica', desc: 'Que les duela en el bolsillo, no en el once.', effects: [pos(fmtMoney(fine, true)), neg('Su moral −10')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice, rng) {
+      const pair = [findP(c, ev.data.aId), findP(c, ev.data.bId)].filter((p): p is Player => !!p);
+      if (!pair.length) return 'Los implicados ya no están en el club.';
+      if (choice === 'sancionar') {
+        for (const p of pair) { p.out = { kind: 'sancion', matches: 1 }; moraleOne(p, -8); }
+        board(c, 3); ensureLineup(c);
+        return `${ev.data.a} y ${ev.data.b} verán el próximo partido desde la grada.`;
+      }
+      if (choice === 'mediar') {
+        for (const p of pair) moraleOne(p, 4);
+        if (rng.chance(0.35)) { for (const p of pair) p.form = clamp(p.form - 0.4, 4, 9.5); return 'Se dan la mano delante de todos, pero en el campo ni se miran.'; }
+        return 'Abrazo en el centro del campo: asunto cerrado.';
+      }
+      money(c, Number(ev.data.fine), 'Multas internas');
+      for (const p of pair) moraleOne(p, -10);
+      return 'Multa para los dos. Jugarán, pero con la cara larga.';
+    },
+  },
+  {
+    id: 'fiesta_nocturna', news: 'vestuario', cooldown: 10,
+    weight: (c) => (lastResults(c, 1)[0] === 'L' ? 0.55 : 0),
+    headlines: (_c, _ev, who) => ({ apartar: `El míster aparta a ${who} tras su noche de fiesta`, tapar: `El club protege a ${who} tras la polémica nocturna`, multa: `${who}, multado tras su noche de fiesta` }),
+    create(c) {
+      const p = [...squad(c)].filter((x) => !x.out).sort((a, b) => b.ovr - a.ovr)[0];
+      if (!p) return null;
+      const fine = roundMoney(Math.max(25_000, p.wage * 0.1));
+      return {
+        kicker: 'Vestuario · Polémica', title: `${p.name}, cazado de fiesta tras la derrota`, playerId: p.id,
+        body: `Unas fotos de ${p.name} de madrugada en una discoteca, horas después de perder, corren por las redes. La grada está que arde y la prensa espera tu reacción.`,
+        data: { fine },
+        choices: [
+          { id: 'apartar', label: 'Apartarlo dos partidos', desc: 'Mensaje claro, aunque pierdas a tu mejor jugador.', effects: [neg('Fuera 2 partidos · su moral −15'), pos('Junta +4 · Afición +2')] },
+          { id: 'tapar', label: 'Taparlo ante la prensa', desc: '«Fue una cena de equipo». Si sale la verdad, saldrá caro.', effects: [pos('Su moral +6'), neg('40%: se sabe (Junta −6, Afición −4)')] },
+          { id: 'multa', label: 'Multa y a jugar', desc: 'Castigo en privado, sin perderlo en el campo.', effects: [pos(fmtMoney(fine, true)), neg('Su moral −8'), pos('Junta +2')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice, rng) {
+      const p = findP(c, ev.playerId);
+      if (!p) return 'El jugador ya no está en el club.';
+      if (choice === 'apartar') { p.out = { kind: 'sancion', matches: 2 }; moraleOne(p, -15); board(c, 4); fans(c, 2); ensureLineup(c); return `${p.name} se queda fuera dos partidos. El vestuario toma nota.`; }
+      if (choice === 'tapar') {
+        moraleOne(p, 6);
+        if (rng.chance(0.4)) { board(c, -6); fans(c, -4); return `La versión oficial dura dos días: sale un vídeo de ${p.name} y el club queda retratado.`; }
+        return `La historia se apaga sola. ${p.name} te debe una.`;
+      }
+      money(c, Number(ev.data.fine), `Multa a ${p.name}`); moraleOne(p, -8); board(c, 2);
+      return `${p.name} paga la multa y pide perdón en el vestuario.`;
+    },
+  },
+  {
+    id: 'virus', news: 'vestuario', cooldown: 14,
+    weight: (c) => (c.md >= 2 && starters(c).length >= 3 ? 0.35 : 0),
+    headlines: () => ({ aislar: 'El club aísla a los afectados por el virus', forzar: 'Tres tocados por el virus llegarán al partido', descanso: 'El virus deja tres bajas en el vestuario' }),
+    create(c, rng) {
+      const sick = rng.shuffle(starters(c)).slice(0, 3);
+      const names = sick.map((p) => p.name).join(', ');
+      const cost = 120_000;
+      return {
+        kicker: 'Servicios médicos · Brote', title: 'Un virus tumba a medio vestuario',
+        body: `Una intoxicación en la concentración deja a ${names} con fiebre y sin fuerzas. Si juegan, lo harán a medio gas.`,
+        data: { ids: sick.map((p) => p.id).join(','), names, cost },
+        choices: [
+          { id: 'aislar', label: 'Aislarlos y tratarlos', desc: 'Médicos extra y habitaciones separadas.', effects: [neg(`−${fmtMoney(cost)}`), pos('Llegan al 75% de físico')] },
+          { id: 'forzar', label: 'Que jueguen igual', desc: 'Ellos quieren estar. El cuerpo dirá otra cosa.', effects: [neg('Físico al 50%'), pos('Su moral +3')] },
+          { id: 'descanso', label: 'Descanso total', desc: 'Una jornada fuera y vuelven casi como nuevos.', effects: [neg('Fuera 1 partido'), pos('Vuelven al 90%')] },
+        ],
+      };
+    },
+    check: (c, ev, choice) => (choice === 'aislar' ? needCash(c, Number(ev.data.cost)) : null),
+    resolve(c, ev, choice) {
+      const sick = String(ev.data.ids).split(',').map((id) => findP(c, id)).filter((p): p is Player => !!p);
+      if (!sick.length) return 'Los afectados ya no están en el club.';
+      if (choice === 'aislar') { money(c, -Number(ev.data.cost), 'Tratamiento del brote vírico'); for (const p of sick) p.fitness = Math.min(p.fitness, 75); return 'Aislados y tratados: llegarán justos, pero llegarán.'; }
+      if (choice === 'forzar') { for (const p of sick) { p.fitness = Math.min(p.fitness, 50); moraleOne(p, 3); } return 'Jugarán con lo puesto. Habrá que ver cuánto aguantan.'; }
+      for (const p of sick) { p.out = { kind: 'lesion', matches: 1 }; p.fitness = Math.min(p.fitness, 90); }
+      ensureLineup(c);
+      return `${ev.data.names}: una jornada de descanso.`;
+    },
+  },
+
+  // ——— Política de club, junta y finanzas ———
+  {
+    id: 'fondo_inversor', news: 'finanzas', cooldown: 99,
+    weight: (c) => (c.md >= 4 && c.md <= 12 ? 0.35 : 0),
+    headlines: () => ({ aceptar: 'Un fondo inversor entra en el club y sube la exigencia', rechazar: 'El club rechaza el dinero del fondo inversor' }),
+    create(c) {
+      const amount = roundMoney(Math.max(1_500_000, finances(c).budget * 0.4));
+      const steps = OBJ_STEPS[userDivision(c)];
+      const nt = steps[Math.max(0, steps.findIndex((x) => x >= c.board.target) - 1)];
+      const harder = nt < c.board.target;
+      return {
+        kicker: 'Junta directiva · Inversión', title: 'Un fondo de inversión llama a la puerta',
+        body: `Un fondo extranjero de origen poco claro ofrece ${fmtMoney(amount)} inmediatos a cambio de un asiento en el consejo. Sus condiciones: resultados ya.`,
+        data: { amount, nt },
+        choices: [
+          { id: 'aceptar', label: 'Aceptar el dinero', desc: 'Caja llena hoy, palco más exigente mañana.', effects: [pos(fmtMoney(amount, true)), neg(harder ? `Objetivo: ${objOf(c, nt)}` : 'Junta −8')] },
+          { id: 'rechazar', label: 'Rechazar la oferta', desc: 'El club no se vende a cualquiera.', effects: [neg('Junta −3'), pos('Afición +4')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice) {
+      if (choice === 'aceptar') {
+        money(c, Number(ev.data.amount), 'Inyección del fondo inversor');
+        const nt = Number(ev.data.nt);
+        if (nt < c.board.target) c.board.target = nt; else board(c, -8);
+        return 'El dinero entra en la cuenta. Los nuevos consejeros ya han pedido la primera reunión.';
+      }
+      board(c, -3); fans(c, 4);
+      return 'La grada aplaude que el club no se venda. En el palco hay quien no lo entiende.';
+    },
+  },
+  {
+    id: 'ultras', news: 'prensa', cooldown: 10,
+    weight: (c) => (c.md >= 3 ? (c.fans < 55 || lastResults(c, 2).every((r) => r === 'L') ? 0.55 : 0.15) : 0),
+    headlines: () => ({ dialogar: 'El míster se reúne con las peñas y vuelve la animación', firmeza: 'El club no cede ante la huelga de animación', ceder: 'El club cede ante los ultras' }),
+    create(c) {
+      const cost = 80_000;
+      return {
+        kicker: 'Afición · Grada', title: 'Huelga de animación en la grada',
+        body: `El grupo de animación anuncia silencio total en ${userClub(c).stadium}: ni bombos ni cánticos hasta que el club atienda sus peticiones.`,
+        data: { cost },
+        choices: [
+          { id: 'dialogar', label: 'Reunirse con las peñas', desc: 'Pagar un local y abrir un canal de diálogo.', effects: [neg(`−${fmtMoney(cost)}`), pos('Afición +6')] },
+          { id: 'firmeza', label: 'Mano firme', desc: 'El club no negocia bajo presión.', effects: [neg('Afición −6'), pos('Junta +4')] },
+          { id: 'ceder', label: 'Darles lo que piden', desc: 'Paz en la grada, a costa de la imagen del palco.', effects: [pos('Afición +4'), neg('Junta −4')] },
+        ],
+      };
+    },
+    check: (c, ev, choice) => (choice === 'dialogar' ? needCash(c, Number(ev.data.cost)) : null),
+    resolve(c, ev, choice) {
+      if (choice === 'dialogar') { money(c, -Number(ev.data.cost), 'Local para las peñas'); fans(c, 6); return 'Acuerdo en una tarde: el domingo vuelve el ruido.'; }
+      if (choice === 'firmeza') { fans(c, -6); board(c, 4); return 'Silencio en la grada. El palco aplaude tu firmeza; los jugadores echan de menos el aliento.'; }
+      fans(c, 4); board(c, -4);
+      return 'La grada vuelve a cantar, pero en el consejo te ven blando.';
+    },
+  },
+  {
+    id: 'patrocinador_estilo', news: 'finanzas', cooldown: 99,
+    weight: (c) => (c.md >= 3 && userClub(c).approach !== 'ofensivo' ? 0.35 : 0),
+    headlines: () => ({ ofensivo: 'El patrocinador impone su estilo: el equipo saldrá al ataque', negarse: 'El míster planta cara al patrocinador' }),
+    create(c) {
+      const amount = roundMoney(Math.max(150_000, finances(c).sponsor * 0.15));
+      return {
+        kicker: 'Club · Patrocinio', title: 'El patrocinador quiere espectáculo',
+        body: `El patrocinador principal está harto de partidos sin ocasiones y amenaza con recortar ${fmtMoney(amount)} si el equipo no sale a por los partidos.`,
+        data: { amount },
+        choices: [
+          { id: 'ofensivo', label: 'Jugar al ataque', desc: 'Estilo ofensivo y una prima del patrocinador.', effects: [neu('Táctica → Ofensivo'), pos(fmtMoney(amount * 0.5, true))] },
+          { id: 'negarse', label: 'El fútbol lo decide el míster', desc: 'Pierdes dinero; el vestuario valora tu autoridad.', effects: [neg(`−${fmtMoney(amount)}`), pos('Vestuario +2')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice) {
+      const amount = Number(ev.data.amount);
+      if (choice === 'ofensivo') { userClub(c).approach = 'ofensivo'; money(c, roundMoney(amount * 0.5), 'Prima del patrocinador'); return 'Línea adelantada y extremos abiertos: el patrocinador sonríe.'; }
+      money(c, -amount, 'Recorte del patrocinador'); moraleAll(c, 2);
+      return 'El patrocinador recorta, pero en el vestuario nadie duda de quién manda.';
+    },
+  },
+  {
+    id: 'ojeador_joya', news: 'cantera', cooldown: 12,
+    weight: (c) => (c.md >= 2 && squad(c).length < MAX_SQUAD ? 0.4 : 0),
+    headlines: (_c, ev) => ({ fichar: `El club apuesta a ciegas por una joya de ${ev.data.region}`, pasar: 'El club deja pasar la joya del ojeador' }),
+    create(c, rng) {
+      const region = rng.pick(['Sudamérica', 'África', 'las categorías regionales']);
+      const cost = roundMoney(clamp(finances(c).budget * 0.06, 300_000, 2_500_000));
+      return {
+        kicker: 'Mercado · Ojeador', title: `Tu ojeador jura haber visto una joya en ${region}`,
+        body: `Un juvenil de 18 años que, según tu ojeador, «tiene algo que no se enseña». Solo hay vídeos borrosos y su palabra. Piden ${fmtMoney(cost)} y no esperan.`,
+        data: { region, cost },
+        choices: [
+          { id: 'fichar', label: 'Ficharlo a ciegas', desc: 'Puede ser un crack… o un fiasco.', effects: [neg(`−${fmtMoney(cost)}`), neu('45%: gran potencial · 55%: no da el nivel')] },
+          { id: 'pasar', label: 'No arriesgar', desc: 'Sin informes no hay fichaje.', effects: [pos('Junta +1')] },
+        ],
+      };
+    },
+    check: (c, ev, choice) => (choice === 'fichar' ? needCash(c, Number(ev.data.cost)) ?? (squad(c).length >= MAX_SQUAD ? `Plantilla completa (${MAX_SQUAD})` : null) : null),
+    resolve(c, ev, choice, rng) {
+      if (choice === 'pasar') { board(c, 1); return 'Prudencia. Dentro de un año sabrás si fue un error.'; }
+      const ref = squadRef(squad(c));
+      const hit = rng.chance(0.45);
+      const ovr = hit ? ref - rng.int(7, 10) : ref - rng.int(14, 18);
+      const nat = ev.data.region === 'Sudamérica' ? rng.pick(['ARG', 'BRA', 'URU', 'COL']) : ev.data.region === 'África' ? rng.pick(['NGA', 'SEN', 'MAR']) : 'ESP';
+      const p = makePlayer(rng, { pos: rng.pick(['EXT', 'DC', 'MCO', 'MC', 'DFC', 'LAT'] as Position[]), age: 18, ovr, pot: hit ? ovr + rng.int(14, 20) : ovr + rng.int(2, 5), nat });
+      p.contract = 4; p.signedSeason = c.season; p.boughtFor = Number(ev.data.cost);
+      money(c, -Number(ev.data.cost), `Fichaje: ${p.name}`);
+      squad(c).push(p); assignNumbers(squad(c));
+      c.stats.signedU21++;
+      return hit ? `${p.name} llega y en el primer entrenamiento ya hay murmullos: potencial de ${p.pot}.` : `${p.name} llega con mucho ruido y poco fútbol: su techo parece ${p.pot}.`;
+    },
+  },
+
+  // ——— Guerra psicológica, arbitraje y rivalidades ———
+  {
+    id: 'rival_ataca', news: 'prensa', cooldown: 6,
+    weight: (c) => { const f = nextFixture(c); return f && !f.comp && c.md >= 2 ? 0.45 : 0; },
+    headlines: (c, ev) => { const r = club(c, String(ev.data.opp)).name; return { entrar: `El míster responde al técnico del ${r}`, callar: `El míster ignora las provocaciones del ${r}`, ironia: `La ironía del míster calienta el duelo ante el ${r}` }; },
+    create(c) {
+      const f = nextFixture(c)!;
+      const opp = club(c, f.home === c.clubId ? f.away : f.home);
+      return {
+        kicker: 'Prensa · Previa', title: `El técnico del ${opp.name} va a por ti`,
+        body: `«Su equipo juega a no perder y él vive de la suerte». El entrenador del ${opp.name} abre la semana con un ataque directo. Los micrófonos esperan tu respuesta.`,
+        data: { opp: opp.id },
+        choices: [
+          { id: 'entrar', label: 'Entrar al trapo', desc: 'Si ganas, serás un héroe. Si pierdes…', effects: [pos('Vestuario +4'), neu('Ganar: afición +4 · Perder: junta y afición −4')] },
+          { id: 'callar', label: 'No responder', desc: 'Perfil bajo: se habla en el campo.', effects: [pos('Junta +2')] },
+          { id: 'ironia', label: 'Contestar con ironía', desc: 'La grada se ríe; el rival se calienta.', effects: [pos('Afición +3'), neg(`${opp.name} más motivado (+1)`)] },
+        ],
+      };
+    },
+    resolve(c, ev, choice) {
+      const opp = club(c, String(ev.data.opp)).name;
+      if (choice === 'entrar') { moraleAll(c, 4); c.mods.pressBold = true; return `Cruce de declaraciones. El partido ante el ${opp} ya tiene morbo.`; }
+      if (choice === 'callar') { board(c, 2); return 'Silencio. En el palco valoran la elegancia.'; }
+      fans(c, 3); c.mods.oppBoost = Math.max(c.mods.oppBoost, 1);
+      return `Tu respuesta se hace viral. En el ${opp} no les ha hecho gracia.`;
+    },
+  },
+  {
+    id: 'arbitraje', news: 'prensa', cooldown: 8,
+    weight: (c) => (c.results.some((r) => !r.comp) && lastResults(c, 1)[0] !== 'W' ? 0.45 : 0),
+    headlines: () => ({ quejarse: 'El míster carga contra el arbitraje', acatar: 'El míster acata el arbitraje pese a la polémica' }),
+    create(c) {
+      const last = [...c.results].reverse().find((r) => !r.comp)!;
+      const opp = club(c, last.home === c.clubId ? last.away : last.home);
+      return {
+        kicker: 'Prensa · Polémica', title: `Polémica arbitral ante el ${opp.name}`,
+        body: 'Un penalti no pitado y un gol anulado por un fuera de juego milimétrico. Las imágenes dan la razón a tu equipo y el vestuario está indignado.',
+        data: { opp: opp.id },
+        choices: [
+          { id: 'quejarse', label: 'Quejarse en público', desc: 'Defiendes a los tuyos. La federación puede multarte.', effects: [pos('Afición +5 · Vestuario +3'), neg('40%: multa y Junta −3')] },
+          { id: 'acatar', label: 'Acatar y pasar página', desc: '«Los árbitros también se equivocan».', effects: [pos('Junta +3'), neg('Afición −2')] },
+        ],
+      };
+    },
+    resolve(c, _ev, choice, rng) {
+      if (choice === 'quejarse') {
+        fans(c, 5); moraleAll(c, 3);
+        if (rng.chance(0.4)) { money(c, -60_000, 'Multa federativa'); board(c, -3); return 'La grada te aclama… y la federación te multa con 60 K€.'; }
+        return 'Tus palabras abren los informativos. Esta vez, sin sanción.';
+      }
+      board(c, 3); fans(c, -2);
+      return 'Imagen de señorío. Parte de la grada esperaba más carácter.';
+    },
+  },
+  {
+    id: 'prima_terceros', news: 'junta', cooldown: 99,
+    weight: (c) => { const f = nextFixture(c); return f && !f.comp && c.md >= 8 ? 0.3 : 0; },
+    headlines: () => ({ denunciar: 'El míster denuncia un intento de prima a terceros', rechazar: 'El vestuario rechaza el maletín', aceptar: 'Sombras de maletín en el vestuario' }),
+    create(c) {
+      const f = nextFixture(c)!;
+      const opp = club(c, f.home === c.clubId ? f.away : f.home);
+      const interested = table(c).map((r) => r.clubId).find((id) => id !== c.clubId && id !== opp.id)!;
+      return {
+        kicker: 'Junta directiva · Ética', title: 'Un intermediario ofrece un maletín',
+        body: `Un intermediario cercano al ${club(c, interested).name} ofrece una prima a tus jugadores si ganan al ${opp.name}. Dinero fácil y nadie lo sabría… en teoría.`,
+        data: { opp: opp.id, interested },
+        choices: [
+          { id: 'denunciar', label: 'Denunciarlo', desc: 'Lo pones en manos de la federación.', effects: [pos('Junta +5 · Afición +3')] },
+          { id: 'rechazar', label: 'Rechazarlo en privado', desc: 'Nadie se entera; algún jugador se queda con las ganas.', effects: [pos('Junta +1'), neg('Vestuario −2')] },
+          { id: 'aceptar', label: 'Hacer la vista gorda', desc: 'Jugadores motivados. Si sale a la luz, escándalo.', effects: [pos('Vestuario +6'), neg('35%: escándalo (Junta −12, Afición −8)')] },
+        ],
+      };
+    },
+    resolve(c, _ev, choice, rng) {
+      if (choice === 'denunciar') { board(c, 5); fans(c, 3); return 'La federación abre expediente. Tu nombre sale reforzado.'; }
+      if (choice === 'rechazar') { board(c, 1); moraleAll(c, -2); return 'El intermediario se marcha con el maletín. Algún jugador no lo entiende.'; }
+      moraleAll(c, 6);
+      if (rng.chance(0.35)) { board(c, -12); fans(c, -8); return 'Un audio filtrado destapa el maletín. Escándalo mayúsculo.'; }
+      return 'Nadie habla del tema. Por ahora.';
+    },
+  },
+
+  // ——— Copa y Europa ———
+  {
+    id: 'rotacion_copa', news: 'vestuario', cooldown: 3,
+    weight: (c) => (userCupTie(c) ? 1.1 : 0),
+    headlines: (_c, ev) => ({ rotar: `El míster dosifica a sus titulares pensando en la ${ev.data.cup}`, todo: `Todo a la ${ev.data.cup}: el míster no se guarda nada` }),
+    create(c) {
+      const t = userCupTie(c)!;
+      const rival = club(c, t.tie.home === c.clubId ? t.tie.away : t.tie.home);
+      return {
+        kicker: `${t.cup.name} · ${t.round.name}`, title: `Eliminatoria ante el ${rival.name}: ¿dosificar o ir con todo?`,
+        body: `Entre semana se juega la ${t.round.name.toLowerCase()} de la ${t.cup.name} y el fin de semana vuelve la liga. El cuerpo técnico pide decidir ya cómo se reparten los esfuerzos.`,
+        data: { cup: t.cup.name, round: t.round.name },
+        choices: [
+          { id: 'rotar', label: 'Dosificar a los titulares', desc: 'Trabajo regenerativo toda la semana; la grada no quiere ver suplentes en liga.', effects: [pos('Titulares +8 de físico'), neg('Afición −4')] },
+          { id: 'todo', label: 'Ir con todo', desc: 'Máxima ambición en las dos competiciones.', effects: [pos('Afición +3 · Vestuario +2'), neg('20%: lesión de un titular')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice, rng) {
+      const xi = starters(c);
+      if (choice === 'rotar') { for (const p of xi) p.fitness = Math.min(100, p.fitness + 8); fans(c, -4); return 'Los titulares descansan: llegarán frescos a la eliminatoria.'; }
+      fans(c, 3); moraleAll(c, 2);
+      if (xi.length && rng.chance(0.2)) { const p = rng.pick(xi); p.out = { kind: 'lesion', matches: 2 }; ensureLineup(c); return `Ambición total… y un precio: ${p.name} se lesiona en el último entrenamiento.`; }
+      return `Todos disponibles y con hambre para la ${String(ev.data.cup)}.`;
+    },
+  },
+  {
+    id: 'prima_ronda', news: 'vestuario', cooldown: 3,
+    weight: (c) => (userCupTie(c) && !c.mods.cupBonus ? 0.7 : 0),
+    headlines: (_c, ev) => ({ prometer: `Prima especial si el equipo supera la ${String(ev.data.round).toLowerCase()} de la ${ev.data.cup}`, austeridad: 'El club descarta primas extra por la eliminatoria' }),
+    create(c) {
+      const t = userCupTie(c)!;
+      const amount = roundMoney(clamp(finances(c).budget * 0.03, 150_000, 1_500_000));
+      return {
+        kicker: `${t.cup.name} · ${t.round.name}`, title: 'Los capitanes piden una prima por pasar de ronda',
+        body: `Antes de la ${t.round.name.toLowerCase()} de la ${t.cup.name}, los capitanes piden ${fmtMoney(amount)} para la plantilla si el equipo pasa. Solo se paga si se gana.`,
+        data: { amount, cup: t.cup.name, round: t.round.name },
+        choices: [
+          { id: 'prometer', label: 'Prometer la prima', desc: 'Motivación extra; solo pagas si pasáis.', effects: [pos('Vestuario +5'), neg(`−${fmtMoney(amount)} si pasáis`)] },
+          { id: 'austeridad', label: 'No hay prima', desc: 'Jugar la copa ya es el premio.', effects: [pos('Junta +2'), neg('Vestuario −2')] },
+        ],
+      };
+    },
+    resolve(c, ev, choice) {
+      if (choice === 'prometer') { c.mods.cupBonus = Number(ev.data.amount); moraleAll(c, 5); return 'Prima pactada. El vestuario sale del despacho con otra cara.'; }
+      board(c, 2); moraleAll(c, -2);
+      return 'Sin primas extra. Algún veterano arruga el gesto.';
     },
   },
 ];

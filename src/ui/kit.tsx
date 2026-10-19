@@ -35,6 +35,9 @@ const ICONS: Record<string, ReactNode> = {
   user: <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></>,
   bolt: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
   logout: <path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" />,
+  heart: <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />,
+  doc: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></>,
+  pulse: <path d="M3 12h4l2-5 4 10 2-5h6" />,
 };
 
 export function Icon({ name, size = 18, className }: { name: keyof typeof ICONS | string; size?: number; className?: string }) {

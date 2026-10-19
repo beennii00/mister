@@ -1,14 +1,13 @@
 import type { Career, Club } from '../game/types';
-import { LEAGUE_NAME } from '../game/data';
-import { club as clubOf, hasPlayed, nextFixture, objectiveLabel, positionLabel, positionOf, table, totalMatchdays, userClub } from '../game/league';
-import { APPROACHES, autoLineup, lineupPlayers, teamIndex, type TeamIndex } from '../game/team';
+import { club as clubOf, hasPlayed, nextFixture, objectiveText, positionLabel, positionOf, table, userClub, zoneOf } from '../game/league';
+import { autoLineup, lineupPlayers, teamIndex, type TeamIndex } from '../game/team';
 import { fmtMoney, teamMorale } from '../game/common';
 import { activePromises, countdown } from '../game/promises';
 import { CHALLENGES } from '../game/progression';
 import type { Screen } from './Shell';
-import { AiBadge, Crest, FormChips, Icon, Meter, PressSeal, seasonLabel, type AiState } from './kit';
-import { PlayerFace, Stadium } from './art';
-import { dangerMan, matchupHint } from './Matchday';
+import { AiBadge, Crest, FormChips, Icon, Meter } from './kit';
+import { Stadium } from './art';
+import { RivalBrief, formOf } from './Matchday';
 
 const NEWS_LABEL: Record<string, string> = {
   cronica: 'Crónica', mercado: 'Mercado', junta: 'Junta', vestuario: 'Vestuario', liga: 'Liga', rumor: 'Rumor',
@@ -46,7 +45,7 @@ function boardQuote(c: Career, club: string): { text: string; by: string } {
   return { text, by: `Presidencia del ${club}` };
 }
 
-export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Career; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void; ai: AiState }) {
+export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; go: (s: Screen) => void; onPlay: () => void; onQuickSim: () => void }) {
   const me = userClub(career);
   const tbl = table(career);
   const pos = positionOf(career);
@@ -59,11 +58,16 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
   const onTrack = pos <= target;
   const lead = career.news[0];
   const others = career.news.slice(1, 4);
-  const upcoming = career.fixtures.filter((f) => f.md >= career.md && (f.home === me.id || f.away === me.id)).slice(fx ? 1 : 0, (fx ? 1 : 0) + 3);
+  // Próximos partidos: liga y eliminatorias ya sorteadas, sin repetir el del cartel
+  const mine = (x: { home: string; away: string }) => x.home === me.id || x.away === me.id;
+  const upcoming = [
+    ...career.cups.flatMap((cup) => cup.rounds.filter((r) => r.md >= career.md).flatMap((r) => r.ties.filter((t) => mine(t) && !t.result).map((t) => ({ id: t.id, md: r.md, home: t.home, away: t.away, chip: cup.id === 'copa' ? 'Copa' : 'Europa', order: 0 })))),
+    ...career.fixtures.filter((f) => f.md >= career.md && !f.result && mine(f)).map((f) => ({ id: f.id, md: f.md, home: f.home, away: f.away, chip: `J${f.md}`, order: 1 })),
+  ].filter((x) => x.id !== fx?.id).sort((a, b) => a.md - b.md || a.order - b.order).slice(0, 3);
   const morale = teamMorale(me.squad);
   const injured = me.squad.filter((p) => p.out).length;
-  const quote = lead?.quote ?? boardQuote(career, me.name);
-  const total = totalMatchdays(career);
+  // La cita del palco solo sale si la noticia trae la suya o si la junta tiene algo que advertir
+  const quote = lead?.quote ?? (career.board.confidence < 45 || career.credibility < 50 ? boardQuote(career, me.name) : undefined);
   const pendingDecision = career.events.length > 0 && !career.pendingMatch;
 
   // Clasificación resumida: cinco filas centradas en tu puesto
@@ -82,10 +86,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
       )}
 
       <header className="pt-mast">
-        <span className="pt-mast-side">Temporada {seasonLabel(career.year)} · Jornada {Math.min(career.md, total)} de {total}</span>
         <h2 className="pt-mast-name">Gaceta de {me.city}</h2>
-        <span className="pt-mast-side pt-right">{LEAGUE_NAME} · Edición del míster {career.manager}</span>
-        <p className="pt-imprint"><PressSeal ai={ai} /></p>
       </header>
 
       <div className="pt-front">
@@ -102,10 +103,12 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
               <h3 className="pt-headline">Arranca la era de {career.manager} en {me.name}</h3>
             </>
           )}
-          <blockquote className="pt-quote">
-            <p>«{quote.text}»</p>
-            <cite>{quote.by}</cite>
-          </blockquote>
+          {quote && (
+            <blockquote className="pt-quote">
+              <p>«{quote.text}»</p>
+              <cite>{quote.by}</cite>
+            </blockquote>
+          )}
           <button className="link" onClick={() => go('noticias')}>Leer en la sala de prensa <Icon name="arrowUp" size={12} className="rot90" /></button>
           {others.length > 0 && (
             <ul className="pt-also" aria-label="También en la Gaceta">
@@ -125,24 +128,20 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
           {fx && opp && oppIdx ? (
             <>
               <Stadium club={home ? me : opp} className="poster-stadium" />
-              <div className="poster-head"><span>Próxima jornada</span><b>J{fx.md}</b></div>
+              <div className="poster-head">{fx.comp ? <><span>{career.cups.find((x) => x.id === fx.comp)?.name}</span><b>{fx.round}</b></> : <><span>Próxima jornada</span><b>J{fx.md}</b></>}</div>
               <div className="poster-teams">
                 {[home ? me : opp, home ? opp : me].map((cl, i) => (
                   <div key={cl.id} className="poster-team">
                     <Crest club={cl} size={78} />
                     <b>{cl.name}</b>
-                    <span>{positionLabel(career, cl.id)} · <FormChips form={tbl.find((r) => r.clubId === cl.id)!.form} /></span>
+                    <span className="poster-med">{(cl.id === me.id ? myIdx : oppIdx).overall.toFixed(1)} MED</span>
+                    {career.clubs.includes(cl) ? <span>{positionLabel(career, cl.id)} · <FormChips form={formOf(career, cl.id)} /></span> : <span>{cl.city}</span>}
                     {i === 0 && <span className="poster-vs" aria-hidden="true">vs</span>}
                   </div>
                 ))}
               </div>
-              <p className="poster-venue">{home ? me.stadium : opp.stadium} · {home ? 'En casa' : 'A domicilio'}</p>
-              <div className="poster-cmp">
-                <Compare label="Ataque" a={home ? myIdx.atk : oppIdx.atk} b={home ? oppIdx.atk : myIdx.atk} />
-                <Compare label="Medio" a={home ? myIdx.mid : oppIdx.mid} b={home ? oppIdx.mid : myIdx.mid} />
-                <Compare label="Defensa" a={home ? myIdx.def : oppIdx.def} b={home ? oppIdx.def : myIdx.def} />
-              </div>
-              <Scout career={career} opp={opp} />
+              <p className="poster-venue">{fx.neutral ? 'Final en campo neutral' : `${home ? me.stadium : opp.stadium} · ${home ? 'En casa' : 'A domicilio'}`}</p>
+              <div className="poster-scout"><RivalBrief mine={me.approach} opp={opp} /></div>
               <div className="poster-cta">
                 <button className={`btn btn-xl ${pendingDecision ? 'btn-pending' : 'btn-play'}`} onClick={onPlay}>
                   {career.pendingMatch ? <><Icon name="play" size={16} /> Continuar partido</> : pendingDecision ? <><Icon name="alert" size={18} /> Decisión pendiente</> : <><Icon name="play" size={16} /> Jugar partido</>}
@@ -151,7 +150,6 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
                   <button className="link" onClick={onQuickSim}><Icon name="bolt" size={14} /> Simular hasta la próxima decisión</button>
                 )}
               </div>
-              <p className="poster-stub" aria-hidden="true"><span>Entrada · Tribuna</span><span>Fila {fx.md} · Asiento {String(career.seed % 97).padStart(2, '0')}</span></p>
             </>
           ) : (
             <p className="poster-empty">Temporada completada</p>
@@ -169,7 +167,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
                 const cl = clubOf(career, r.clubId);
                 return (
                   <tr key={r.clubId} className={r.clubId === me.id ? 'me' : ''}>
-                    <td className={`pos-cell zone-${r.pos === 1 ? 'champ' : r.pos <= 4 ? 'eu' : r.pos > tbl.length - 2 ? 'rel' : 'mid'}`}>{r.p ? r.pos : '–'}</td>
+                    <td className={`pos-cell zone-${zoneOf(me.division, r.pos, tbl.length)}`}>{r.p ? r.pos : '–'}</td>
                     <td className="club-cell"><Crest club={cl} size={18} /> <span>{cl.name}</span></td>
                     <td className="num">{r.p}</td>
                     <td className="num">{r.gd > 0 ? `+${r.gd}` : r.gd}</td>
@@ -184,7 +182,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
         <section className="pt-col" aria-labelledby="pt-club">
           <h4 id="pt-club" className="pt-col-head">El club</h4>
           <p className="pt-goal">
-            <b>{objectiveLabel(target)}</b>
+            <b>{objectiveText(career)}</b>
             <span className={!hasPlayed(career) ? 'muted' : onTrack ? 'pos' : pos <= target + 2 ? '' : 'neg'}>
               {hasPlayed(career) ? `${pos}º · ${onTrack ? 'en línea' : pos <= target + 2 ? 'cerca' : 'lejos'}` : 'Por empezar'}
             </span>
@@ -218,7 +216,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
               const o = clubOf(career, h ? f.away : f.home);
               return (
                 <li key={f.id}>
-                  <span className="md-chip">J{f.md}</span>
+                  <span className="md-chip">{f.chip}</span>
                   <span className="res-opp"><Crest club={o} size={16} /> {h ? '' : '@ '}{o.name}</span>
                 </li>
               );
@@ -239,26 +237,6 @@ export function Dashboard({ career, go, onPlay, onQuickSim, ai }: { career: Care
           </ul>
         </section>
       </div>
-    </div>
-  );
-}
-
-/** Informe del rival en el cartel: estilo, encaje con tu plan y su hombre peligroso. */
-function Scout({ career, opp }: { career: Career; opp: Club }) {
-  const me = userClub(career);
-  const hint = matchupHint(me.approach, opp.style);
-  const danger = dangerMan(opp);
-  return (
-    <div className="poster-scout">
-      <h4>Informe del rival</h4>
-      <p>Suele jugar <b>{APPROACHES[opp.style].label.toLowerCase()}</b> · {opp.formation}</p>
-      <p className={`scout-hint ${hint.tone}`}>Tu plan ({APPROACHES[me.approach].label.toLowerCase()}): {hint.text}.</p>
-      {danger && (
-        <div className="danger">
-          <PlayerFace p={danger} club={opp} size={40} />
-          <span>Peligro: <b>{danger.name}</b><br /><span className="small">{danger.pos} · {danger.ovr} de media</span></span>
-        </div>
-      )}
     </div>
   );
 }

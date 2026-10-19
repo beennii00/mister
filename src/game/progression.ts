@@ -8,7 +8,8 @@ import type { Rng } from './rng';
 const tierMult = (c: Career) => ({ grande: 2, medio: 1.3, modesto: 1 })[finances(c).tier];
 const byTier = (c: Career, g: number, m: number, s: number) => ({ grande: g, medio: m, modesto: s })[finances(c).tier];
 
-const res = (c: Career) => c.results.filter((r) => r.season === c.season && !r.friendly).map((r) => {
+// Retos de liga: los partidos de copa no cuentan
+const res = (c: Career) => c.results.filter((r) => r.season === c.season && !r.friendly && !r.comp).map((r) => {
   const home = r.home === c.clubId;
   return { home, gf: home ? r.hg : r.ag, ga: home ? r.ag : r.hg, lineup: home ? r.lineups.home : r.lineups.away };
 });
@@ -120,7 +121,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   },
   { id: 'top3', name: 'Podio', desc: 'Termina una temporada entre los tres primeros.', points: 30, progress: (c) => one(c.stats.top3) },
   { id: 'supera_objetivo', name: 'Por encima de lo esperado', desc: 'Termina una temporada por encima del objetivo de la junta.', points: 25, progress: (c) => one(c.stats.overObjective) },
-  { id: 'campeon', name: 'Campeón', desc: 'Gana la Liga Meridional.', points: 60, progress: (c) => one(c.stats.titles) },
+  { id: 'campeon', name: 'Campeón', desc: 'Gana la Primera de la Liga Meridional.', points: 60, progress: (c) => one(c.stats.titles) },
+  { id: 'copa', name: 'Rey de copas', desc: 'Gana la Copa Meridional.', points: 40, progress: (c) => one(c.stats.cups) },
+  { id: 'europa', name: 'Noche europea', desc: 'Gana la Copa Continental.', points: 80, progress: (c) => one(c.stats.euroTitles) },
+  { id: 'ascenso', name: 'Operación Ascenso', desc: 'Sube un club de Segunda a Primera.', points: 40, progress: (c) => one(c.stats.promotions) },
   { id: 'segunda_temporada', name: 'Proyecto a largo plazo', desc: 'Sobrevive a tu primera temporada y empieza la segunda.', points: 15, progress: (c) => one(c.season - 1) },
   { id: 'caja_fuerte', name: 'Caja fuerte', desc: 'Acumula 60 M€ en caja.', points: 20, progress: (c) => [Math.min(60, Math.floor(c.stats.maxBalance / 1_000_000)), 60] },
   { id: 'milagro', name: 'Milagro en la montaña', desc: 'Termina en la mitad alta con el CD Sierra Negra.', points: 50, progress: (c) => one(c.stats.midTableSierra) },
