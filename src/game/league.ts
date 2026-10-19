@@ -1,5 +1,6 @@
 import type { Career, Club, Cup, CupRound, CupTie, Division, Fixture, Player } from './types';
 import type { Rng } from './rng';
+import { DIVISION_NAME } from './data';
 
 export interface TableRow {
   clubId: string; p: number; w: number; d: number; l: number; gf: number; ga: number; gd: number; pts: number; form: ('W' | 'D' | 'L')[];
@@ -25,12 +26,14 @@ export function makeFixtures(clubIds: string[], rng: Rng, season: number): Fixtu
   return fixtures.sort((a, b) => a.md - b.md);
 }
 
+export const DIVISIONS: Division[] = [1, 2, 3];
+
 /** Calendario de toda la Liga Meridional: cada división juega su propia liguilla en las mismas jornadas. */
 export const seasonFixtures = (clubs: Club[], rng: Rng, season: number) =>
-  ([1, 2] as Division[]).flatMap((d) => makeFixtures(clubs.filter((x) => x.division === d).map((x) => x.id), rng, season)).sort((a, b) => a.md - b.md);
+  DIVISIONS.filter((d) => clubs.some((x) => x.division === d)).flatMap((d) => makeFixtures(clubs.filter((x) => x.division === d).map((x) => x.id), rng, season)).sort((a, b) => a.md - b.md);
 
 export const divisionClubs = (c: Pick<Career, 'clubs'>, d: Division) => c.clubs.filter((x) => x.division === d);
-/** Las dos divisiones tienen el mismo número de clubes: la temporada dura lo mismo en ambas. */
+/** Todas las divisiones tienen el mismo número de clubes: la temporada dura lo mismo en todas. */
 export const totalMatchdays = (c: Pick<Career, 'clubs'>) => (divisionClubs(c, 1).length - 1) * 2;
 
 /** Clasificación derivada siempre de los resultados: nunca se desincroniza. */
@@ -86,7 +89,7 @@ export function nextFixture(c: Career): Fixture | undefined {
 /** «Jornada 5 · Primera» o «Copa Meridional · Cuartos». */
 export function fixtureLabel(c: Career, f: Pick<Fixture, 'md' | 'comp' | 'round'>): string {
   if (f.comp) return `${c.cups.find((x) => x.id === f.comp)?.name ?? 'Copa'} · ${f.round ?? ''}`;
-  return `Jornada ${f.md} · ${userDivision(c) === 1 ? 'Primera' : 'Segunda'}`;
+  return `Jornada ${f.md} · ${DIVISION_NAME[userDivision(c)]}`;
 }
 
 export function topScorers(c: Career, n = 10, d: Division = userDivision(c)): { player: Player; club: Club }[] {
@@ -97,23 +100,25 @@ export function topScorers(c: Career, n = 10, d: Division = userDivision(c)): { 
     .slice(0, n);
 }
 
-/** Zona de la tabla: en 1ª, título, Europa y descenso; en 2ª, título y ascenso. */
+/** Zona de la tabla: en 1ª, título, Europa y descenso; en 2ª y 3ª, título, ascenso y descenso (en 3ª, el cese). */
 export function zoneOf(d: Division, pos: number, n: number): 'champ' | 'eu' | 'up' | 'rel' | 'mid' {
   if (pos === 1) return 'champ';
-  if (d === 1) return pos <= 4 ? 'eu' : pos > n - 2 ? 'rel' : 'mid';
+  if (pos > n - 2) return 'rel';
+  if (d === 1) return pos <= 4 ? 'eu' : 'mid';
   return pos <= 2 ? 'up' : 'mid';
 }
 
 /** Escalones de objetivo de la junta en cada división. */
-export const OBJ_STEPS: Record<Division, number[]> = { 1: [1, 3, 4, 6, 8], 2: [1, 2, 4, 6, 8] };
+export const OBJ_STEPS: Record<Division, number[]> = { 1: [1, 3, 4, 6, 8], 2: [1, 2, 4, 6, 8], 3: [1, 2, 4, 6, 8] };
 
 export function objectiveLabel(target: number, d: Division = 1): string {
-  if (d === 2) {
-    if (target <= 1) return 'Ganar la Segunda';
-    if (target <= 2) return 'Subir a Primera (top 2)';
+  if (d > 1) {
+    const up = d === 2 ? 'Primera' : 'Segunda';
+    if (target <= 1) return `Ganar la ${DIVISION_NAME[d]}`;
+    if (target <= 2) return `Subir a ${up} (top 2)`;
     if (target <= 4) return 'Pelear el ascenso (top 4)';
     if (target <= 6) return 'Mitad alta (top 6)';
-    return 'Evitar la cola (top 8)';
+    return d === 3 ? 'Salvar el puesto (top 8)' : 'Evitar el descenso';
   }
   if (target <= 1) return 'Ganar la liga';
   if (target <= 3) return 'Terminar en el podio';

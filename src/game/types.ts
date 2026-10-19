@@ -49,10 +49,10 @@ export interface ClubIdentity {
   pattern: CrestPattern;
 }
 
-export type Division = 1 | 2;
+export type Division = 1 | 2 | 3;
 
 export interface Club extends ClubIdentity {
-  division: Division;  // 1ª o 2ª de la Liga Meridional (los invitados europeos cuentan como 1)
+  division: Division;  // 1ª, 2ª o 3ª de la Liga Meridional (los invitados europeos cuentan como 1)
   base: number;        // nivel de referencia del club
   squad: Player[];
   formation: Formation;
@@ -298,6 +298,10 @@ export interface SeasonSummary {
   champion: string;
   relegated: string[];         // los dos últimos de 1ª
   promoted?: string[];         // los dos primeros de 2ª
+  down2?: string[];            // los dos últimos de 2ª
+  up3?: string[];              // los dos primeros de 3ª
+  clubId?: string;             // club que dirigía el usuario esa temporada
+  club?: string;
   division?: Division;         // donde jugó el usuario (los resúmenes antiguos: 1ª)
   cupRuns?: { name: string; reached: string; won: boolean }[];
   boardDelta: number;
@@ -329,7 +333,7 @@ export interface CareerStats {
   midTableSierra: number;
   cups: number;          // Copas Meridionales ganadas
   euroTitles: number;    // Copas Continentales ganadas
-  promotions: number;    // ascensos a 1ª
+  promotions: number;    // ascensos de división
 }
 
 export interface Career {
@@ -343,7 +347,7 @@ export interface Career {
   season: number;
   year: number;
   md: number;                 // próxima jornada (1..totalMd)
-  phase: 'season' | 'season_end' | 'fired';
+  phase: 'season' | 'season_end' | 'unemployed' | 'fired';
   firedReason?: string;
   clubs: Club[];              // las dos divisiones de la Liga Meridional
   guests: Club[];             // rivales extranjeros de la Copa Continental de esta temporada
@@ -383,6 +387,29 @@ export interface Career {
   promises: MisterPromise[];
   memories: Memory[];
   credibility: number;        // 0-100: cuánto vale la palabra del míster
+  startDivision: Division;    // donde empezó la carrera (logro «Del barro a la gloria»)
+  jobOffers: JobOffer[];      // banquillos sobre la mesa (en el paro o por mérito al final del curso)
+  facilities: Facilities;     // estadio y ciudad deportiva del club actual
+  idolId?: string;            // ídolo de la afición
+  officeNext: number;         // próxima jornada (temporada·100 + jornada) en la que hay acción de despacho
+}
+
+/** Rasgo de la junta directiva de un club. */
+export type BoardTrait = 'impaciente' | 'paciente' | 'vendedor' | 'canterano';
+
+export interface JobOffer {
+  clubId: string;
+  kind: 'emergencia' | 'merito';
+  target: number;             // objetivo que exigirá la junta
+}
+
+export type ProjectKind = 'ampliacion' | 'animacion' | 'palcos' | 'residencia' | 'rendimiento';
+
+export interface Facilities {
+  level: 1 | 2 | 3;           // 1 municipal, 2 profesional, 3 coliseo
+  baseLevel: 1 | 2 | 3;       // nivel con el que llegó el míster (la taquilla se mide contra él)
+  built: ProjectKind[];       // obras terminadas (sin contar las ampliaciones)
+  project?: { kind: ProjectKind; doneAt: number };
 }
 
 export interface Meta {

@@ -1,6 +1,6 @@
 // Utilidades compartidas por los módulos del motor.
 import type { Career, NarrativeRequest, NewsItem, NewsKind, Player, Tone } from './types';
-import { profile } from './data';
+import { clubFinances, divisionOf } from './data';
 import { userClub } from './league';
 import { autoLineup } from './team';
 import { clamp } from './rng';
@@ -15,11 +15,11 @@ export function fmtMoney(v: number, signed = false): string {
   return sign + s;
 }
 
-export const finances = (c: Career) => profile(c.clubId).playable!;
+export const finances = (c: Career) => clubFinances(c.clubId);
 /** Ingresos de TV y patrocinio según la división en la que juega el club respecto a la suya de origen. */
+const DIV_INCOME = { 1: 1, 2: 0.5, 3: 0.2 } as const;
 export function incomeFactor(c: Career): number {
-  const home = profile(c.clubId).division ?? 1, now = userClub(c).division;
-  return now === home ? 1 : now < home ? 1.6 : 0.55;
+  return DIV_INCOME[userClub(c).division] / DIV_INCOME[divisionOf(c.clubId)];
 }
 export const wageBill = (c: Career) => userClub(c).squad.reduce((s, p) => s + p.wage, 0);
 export const teamMorale = (squad: Player[]) => Math.round(squad.reduce((s, p) => s + p.morale, 0) / Math.max(1, squad.length));

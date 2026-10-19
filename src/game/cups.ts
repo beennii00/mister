@@ -45,13 +45,16 @@ export function qualifiesForEurope(c: Career): boolean {
 }
 
 /**
- * Cuadros de la temporada. Copa: los doce mejores (1ª primero, por nivel) entran en octavos y los ocho
- * restantes juegan la ronda previa. Europa: el usuario y siete rivales extranjeros, desde cuartos.
+ * Cuadros de la temporada. Copa: con la pirámide entera, los dos mejores entran en octavos y los otros 28
+ * juegan los dieciseisavos. Europa: el usuario y siete rivales extranjeros, desde cuartos.
  */
 export function createCups(c: Career, rng: Rng): { cups: Cup[]; guests: Club[] } {
+  // Octavos tiene 16 plazas: los mejores entran directos y el resto se las juega en la primera ronda
   const ranked = [...c.clubs].sort((a, b) => a.division - b.division || b.base - a.base).map((x) => x.id);
-  const copa: Cup = { id: 'copa', name: CUP_NAME.copa, rounds: emptyRounds('copa'), seeded: ranked.slice(0, 12) };
-  copa.rounds[0].ties = pair(c, 'copa', 0, rng.shuffle(ranked.slice(12)), false);
+  const direct = Math.max(0, 32 - ranked.length);
+  const copa: Cup = { id: 'copa', name: CUP_NAME.copa, rounds: emptyRounds('copa'), seeded: ranked.slice(0, direct) };
+  copa.rounds[0].ties = pair(c, 'copa', 0, rng.shuffle(ranked.slice(direct)), false);
+  if (copa.rounds[0].ties.length >= 8) copa.rounds[0].name = 'Dieciseisavos';
   if (!qualifiesForEurope(c)) return { cups: [copa], guests: [] };
 
   const guests = rng.shuffle([...EURO_CLUBS]).slice(0, 7).map((g) => makeGuest(rng, g));

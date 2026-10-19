@@ -12,8 +12,12 @@ const me = (c: Career) => userClub(c);
 const find = (c: Career, id: string) => me(c).squad.find((p) => p.id === id);
 const promise = (c: Career, id: string) => c.promises.find((p) => p.id === id)!;
 const avgMorale = (c: Career) => me(c).squad.reduce((s, p) => s + p.morale, 0) / me(c).squad.length;
-/** Juega la jornada sin decisiones intermedias (los eventos aleatorios no son objeto de estos tests). */
-const next = (c: Career) => { c.events = []; return playMatchday(c).career; };
+/** Juega la jornada de liga (y la eliminatoria que caiga antes) sin decisiones intermedias. */
+const next = (c: Career) => {
+  const md = c.md;
+  while (c.md === md && c.phase === 'season') { c.events = []; c = playMatchday(c).career; }
+  return c;
+};
 /** Un suplente sano que no está en el once. */
 const benchPlayer = (c: Career): Player => me(c).squad.find((p) => !c.lineup.includes(p.id) && !p.out && p.pos !== 'POR')!;
 /** Un titular de campo del once actual. */
@@ -108,9 +112,10 @@ describe('promesa de intocable (no_sell)', () => {
         c = resolveEvent(c, ev.id, (safe.at(-1) ?? availableChoices(c, ev)[0]).id).career;
       }
       c.offers = []; // nadie acepta ofertas en este test
+      c.board.confidence = 60; // la junta no es el objeto de este test
       if (c.phase === 'season') c = next(c);
     }
-    expect(c.phase).toBe('season_end'); // el test exige llegar de verdad al cierre de temporada
+    expect(c.pendingSeason).toBeDefined(); // el test exige llegar de verdad al cierre de temporada
     expect(promise(c, pr.id).status).toBe('kept');
   }, 60_000);
 });

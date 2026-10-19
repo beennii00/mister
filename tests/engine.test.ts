@@ -174,7 +174,7 @@ describe('progresión de temporada', () => {
     c = { ...c, board: { ...c.board, confidence: 1 } };
     while (c.events.length) c = resolveEvent(c, c.events[0].id, availableChoices(c, c.events[0])[0].id).career;
     c = playMatchday(c).career;
-    expect(c.phase).toBe('fired');
+    expect(['unemployed', 'fired']).toContain(c.phase); // con prestigio, al paro con ofertas; sin él, fin
     expect(c.firedReason).toMatch(/junta/);
   });
 

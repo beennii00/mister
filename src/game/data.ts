@@ -1,8 +1,10 @@
-import type { Approach, Club, ClubIdentity, Division, Formation, Personality, Player, Position } from './types';
+import type { Approach, BoardTrait, Club, ClubIdentity, Division, Formation, Personality, Player, Position } from './types';
 import { clamp, type Rng } from './rng';
 
 export const LEAGUE_NAME = 'Liga Meridional';
-export const DIVISION_NAME: Record<Division, string> = { 1: 'Primera', 2: 'Segunda' };
+export const DIVISION_NAME: Record<Division, string> = { 1: 'Primera', 2: 'Segunda', 3: 'Tercera' };
+/** Nombre completo de cada escalón de la pirámide. */
+export const DIVISION_TITLE: Record<Division, string> = { 1: 'Primera Meridional', 2: 'Segunda de Plata', 3: 'Tercera Regional' };
 
 export interface Playable {
   tier: 'grande' | 'medio' | 'modesto';
@@ -19,6 +21,7 @@ export interface Playable {
 
 export interface ClubProfile extends ClubIdentity {
   division?: Division; // división de origen (por defecto 1ª)
+  blurb?: string;      // su historia en dos líneas (los jugables la traen en playable.story)
   base: number;
   formation: Formation;
   playable?: Playable;
@@ -52,32 +55,43 @@ export const CLUBS: ClubProfile[] = [
       budget: 6_500_000, sponsor: 1_100_000, tv: 3_200_000, gate: 110_000, bonus: 1_500_000, objective: 8,
     },
   },
-  { id: 'albaran', name: 'Racing Albarán', short: 'RAC', city: 'Albarán', stadium: 'El Malecón', founded: 1907, colors: ['#1d6b41', '#f4f4f0'], pattern: 'hoops', base: 73, formation: '4-2-3-1' },
-  { id: 'valdeluz', name: 'Sporting Valdeluz', short: 'SPV', city: 'Valdeluz', stadium: 'Nuevo Pinar', founded: 1915, colors: ['#e9a600', '#18181a'], pattern: 'stripes', base: 71, formation: '4-3-3' },
-  { id: 'brenia', name: 'Atlético Brenia', short: 'ATB', city: 'Brenia', stadium: 'Los Arcos', founded: 1926, colors: ['#c4132f', '#f6f6f6'], pattern: 'stripes', base: 69, formation: '4-4-2' },
-  { id: 'olmedo', name: 'Deportivo Olmedo', short: 'DOL', city: 'Olmedo', stadium: 'San Ginés', founded: 1931, colors: ['#5a2a88', '#f2f2f2'], pattern: 'sash', base: 67, formation: '3-5-2' },
-  { id: 'oriana', name: 'Real Oriana', short: 'ROR', city: 'Oriana', stadium: 'La Ribera', founded: 1911, colors: ['#f1f1ee', '#1d4e89'], pattern: 'cross', base: 66, formation: '4-2-3-1' },
-  { id: 'fuenteroja', name: 'CD Fuenteroja', short: 'CFR', city: 'Fuenteroja', stadium: 'El Manantial', founded: 1952, colors: ['#a3201f', '#f1dfb8'], pattern: 'quarters', base: 63, formation: '5-3-2' },
-  { id: 'calatrava', name: 'Inter Calatrava', short: 'ICA', city: 'Calatrava', stadium: 'Campo del Castillo', founded: 1960, colors: ['#0c3c57', '#ffa62b'], pattern: 'sash', base: 61, formation: '4-4-2' },
+  { id: 'albaran', blurb: 'Puerto, salitre y una cantera de extremos rápidos. Siempre arriba, nunca campeón.', name: 'Racing Albarán', short: 'RAC', city: 'Albarán', stadium: 'El Malecón', founded: 1907, colors: ['#1d6b41', '#f4f4f0'], pattern: 'hoops', base: 73, formation: '4-2-3-1' },
+  { id: 'valdeluz', blurb: 'Club de empresa reconvertido en orgullo de barrio. Paga bien y exige más.', name: 'Sporting Valdeluz', short: 'SPV', city: 'Valdeluz', stadium: 'Nuevo Pinar', founded: 1915, colors: ['#e9a600', '#18181a'], pattern: 'stripes', base: 71, formation: '4-3-3' },
+  { id: 'brenia', blurb: 'Ciudad minera y equipo de trinchera: defiende como nadie y vive del contragolpe.', name: 'Atlético Brenia', short: 'ATB', city: 'Brenia', stadium: 'Los Arcos', founded: 1926, colors: ['#c4132f', '#f6f6f6'], pattern: 'stripes', base: 69, formation: '4-4-2' },
+  { id: 'olmedo', blurb: 'Su afición llena San Ginés aunque pierda. Juega bonito y sufre en defensa.', name: 'Deportivo Olmedo', short: 'DOL', city: 'Olmedo', stadium: 'San Ginés', founded: 1931, colors: ['#5a2a88', '#f2f2f2'], pattern: 'sash', base: 67, formation: '3-5-2' },
+  { id: 'oriana', blurb: 'Historia, ribera y deudas antiguas. La grada sueña con volver a Europa.', name: 'Real Oriana', short: 'ROR', city: 'Oriana', stadium: 'La Ribera', founded: 1911, colors: ['#f1f1ee', '#1d4e89'], pattern: 'cross', base: 66, formation: '4-2-3-1' },
+  { id: 'fuenteroja', blurb: 'Recién llegado a la élite, se agarra a la categoría con cinco defensas.', name: 'CD Fuenteroja', short: 'CFR', city: 'Fuenteroja', stadium: 'El Manantial', founded: 1952, colors: ['#a3201f', '#f1dfb8'], pattern: 'quarters', base: 63, formation: '5-3-2' },
+  { id: 'calatrava', blurb: 'Un castillo en el escudo y un presupuesto de Segunda. Cada punto es una gesta.', name: 'Inter Calatrava', short: 'ICA', city: 'Calatrava', stadium: 'Campo del Castillo', founded: 1960, colors: ['#0c3c57', '#ffa62b'], pattern: 'sash', base: 61, formation: '4-4-2' },
   // ——— Segunda División ———
   {
     id: 'salinas', division: 2, name: 'Atlético Salinas', short: 'ATS', city: 'Salinas del Cabo', stadium: 'El Salitral', founded: 1929,
-    colors: ['#e05a1c', '#1b2a4a'], pattern: 'stripes', base: 63, formation: '4-3-3',
+    colors: ['#e05a1c', '#1b2a4a'], pattern: 'stripes', base: 66, formation: '4-3-3',
     playable: {
       tier: 'modesto', tagline: 'Operación Ascenso',
       story: 'Doce años en Segunda y una afición que no se rinde. La junta quiere volver a Primera ya, con poco dinero y mucho orgullo.',
       budget: 5_000_000, sponsor: 1_000_000, tv: 1_800_000, gate: 80_000, bonus: 1_500_000, objective: 2,
     },
   },
-  { id: 'alcores', division: 2, name: 'Club Alcores', short: 'ALC', city: 'Los Alcores', stadium: 'La Vega', founded: 1944, colors: ['#2a7ab0', '#ffffff'], pattern: 'halves', base: 63, formation: '4-4-2' },
-  { id: 'mirabel', division: 2, name: 'SD Mirabel', short: 'SDM', city: 'Mirabel', stadium: 'El Olivar', founded: 1957, colors: ['#3d5a1e', '#e8d9a0'], pattern: 'hoops', base: 62, formation: '4-3-3' },
-  { id: 'tormes', division: 2, name: 'UD Riberas del Tormes', short: 'URT', city: 'Riberas', stadium: 'El Puente', founded: 1939, colors: ['#e2e2e2', '#8a1538'], pattern: 'sash', base: 63, formation: '4-2-3-1' },
-  { id: 'vegarrubia', division: 2, name: 'Real Vegarrubia', short: 'RVG', city: 'Vegarrubia', stadium: 'Los Sauces', founded: 1934, colors: ['#2d6a4f', '#f4e9c8'], pattern: 'hoops', base: 64, formation: '4-4-2' },
-  { id: 'puebla', division: 2, name: 'CD Puebla de Arenas', short: 'CPA', city: 'Puebla de Arenas', stadium: 'El Arenal', founded: 1950, colors: ['#c9a227', '#2b2b2b'], pattern: 'stripes', base: 60, formation: '4-3-3' },
-  { id: 'altamar', division: 2, name: 'UD Altamar', short: 'UDA', city: 'Altamar', stadium: 'Faro Viejo', founded: 1947, colors: ['#1f6f8b', '#ffffff'], pattern: 'sash', base: 61, formation: '4-2-3-1' },
-  { id: 'cardenal', division: 2, name: 'Deportivo Cardenal', short: 'DCA', city: 'Cardenal', stadium: 'San Rufo', founded: 1926, colors: ['#8c1c13', '#e9d8a6'], pattern: 'chevron', base: 59, formation: '5-3-2' },
-  { id: 'valdeforja', division: 2, name: 'SD Valdeforja', short: 'SDV', city: 'Valdeforja', stadium: 'La Fragua', founded: 1962, colors: ['#3a3a3a', '#e85d04'], pattern: 'quarters', base: 58, formation: '4-4-2' },
-  { id: 'robledal', division: 2, name: 'CF Robledal', short: 'RBL', city: 'Robledal', stadium: 'El Robledal', founded: 1955, colors: ['#4f772d', '#f2e8cf'], pattern: 'cross', base: 62, formation: '4-3-3' },
+  { id: 'alcores', blurb: 'Club de vega y regadío. Cuatro ascensos fallidos en la última jornada.', division: 2, name: 'Club Alcores', short: 'ALC', city: 'Los Alcores', stadium: 'La Vega', founded: 1944, colors: ['#2a7ab0', '#ffffff'], pattern: 'halves', base: 66, formation: '4-4-2' },
+  { id: 'mirabel', blurb: 'Olivares, peñas y un estadio pequeño que aprieta como uno grande.', division: 2, name: 'SD Mirabel', short: 'SDM', city: 'Mirabel', stadium: 'El Olivar', founded: 1957, colors: ['#3d5a1e', '#e8d9a0'], pattern: 'hoops', base: 65, formation: '4-3-3' },
+  { id: 'tormes', blurb: 'El club del puente: viejo rival de todos y amigo de nadie.', division: 2, name: 'UD Riberas del Tormes', short: 'URT', city: 'Riberas', stadium: 'El Puente', founded: 1939, colors: ['#e2e2e2', '#8a1538'], pattern: 'sash', base: 66, formation: '4-2-3-1' },
+  { id: 'vegarrubia', blurb: 'El aspirante eterno de Segunda. La junta ya no acepta excusas.', division: 2, name: 'Real Vegarrubia', short: 'RVG', city: 'Vegarrubia', stadium: 'Los Sauces', founded: 1934, colors: ['#2d6a4f', '#f4e9c8'], pattern: 'hoops', base: 67, formation: '4-4-2' },
+  { id: 'puebla', blurb: 'Fútbol de playa y de ataque. Marca mucho y encaja todavía más.', division: 2, name: 'CD Puebla de Arenas', short: 'CPA', city: 'Puebla de Arenas', stadium: 'El Arenal', founded: 1950, colors: ['#c9a227', '#2b2b2b'], pattern: 'stripes', base: 63, formation: '4-3-3' },
+  { id: 'altamar', blurb: 'El faro, la niebla y un equipo que juega a la contra como pocos.', division: 2, name: 'UD Altamar', short: 'UDA', city: 'Altamar', stadium: 'Faro Viejo', founded: 1947, colors: ['#1f6f8b', '#ffffff'], pattern: 'sash', base: 64, formation: '4-2-3-1' },
+  { id: 'cardenal', blurb: 'Club de seminaristas fundado en 1926. Austero, ordenado y defensivo.', division: 2, name: 'Deportivo Cardenal', short: 'DCA', city: 'Cardenal', stadium: 'San Rufo', founded: 1926, colors: ['#8c1c13', '#e9d8a6'], pattern: 'chevron', base: 62, formation: '5-3-2' },
+  { id: 'valdeforja', blurb: 'La fragua del valle: poco dinero, mucho carácter y una cantera humilde.', division: 2, name: 'SD Valdeforja', short: 'SDV', city: 'Valdeforja', stadium: 'La Fragua', founded: 1962, colors: ['#3a3a3a', '#e85d04'], pattern: 'quarters', base: 61, formation: '4-4-2' },
+  { id: 'robledal', blurb: 'Bosque, cantera y un presidente que no despide a nadie a mitad de curso.', division: 2, name: 'CF Robledal', short: 'RBL', city: 'Robledal', stadium: 'El Robledal', founded: 1955, colors: ['#4f772d', '#f2e8cf'], pattern: 'cross', base: 65, formation: '4-3-3' },
+  // ——— Tercera Regional («El Barro») ———
+  { id: 'alameda', blurb: 'Campo de tierra recién encespedado y un pueblo entero en la grada.', division: 3, name: 'CD Alameda del Río', short: 'ALR', city: 'Alameda del Río', stadium: 'Campo de Los Álamos', founded: 1958, colors: ['#2e7d32', '#f5f5f5'], pattern: 'hoops', base: 58, formation: '4-4-2' },
+  { id: 'pedregal', blurb: 'Cinco defensas, mucho barro y ni un balón regalado.', division: 3, name: 'UD Pedregal', short: 'UDP', city: 'Pedregal', stadium: 'El Pedregal', founded: 1966, colors: ['#6d4c41', '#ffd54f'], pattern: 'stripes', base: 55, formation: '5-3-2' },
+  { id: 'marisma', blurb: 'Equipo de pescadores y estudiantes. Corre más que nadie en Tercera.', division: 3, name: 'Atlético Marisma', short: 'AMR', city: 'Las Marismas', stadium: 'El Estero', founded: 1949, colors: ['#00838f', '#fff8e1'], pattern: 'sash', base: 57, formation: '4-3-3' },
+  { id: 'minera', blurb: 'Fundado por mineros en 1921. Viejo, orgulloso y con ganas de volver arriba.', division: 3, name: 'Racing Minero', short: 'RMN', city: 'Hierroalto', stadium: 'La Bocamina', founded: 1921, colors: ['#37474f', '#ff7043'], pattern: 'halves', base: 59, formation: '4-4-2' },
+  { id: 'olivares', blurb: 'El más modesto de la categoría: entrena dos días por semana.', division: 3, name: 'Olivares CF', short: 'OCF', city: 'Los Olivares', stadium: 'El Molino', founded: 1953, colors: ['#827717', '#fafafa'], pattern: 'plain', base: 54, formation: '4-4-2' },
+  { id: 'puertoviejo', blurb: 'La lonja, el mar y el favorito de Tercera para subir este año.', division: 3, name: 'Puertoviejo Balompié', short: 'PVB', city: 'Puertoviejo', stadium: 'La Lonja', founded: 1931, colors: ['#1565c0', '#ffeb3b'], pattern: 'stripes', base: 60, formation: '4-2-3-1' },
+  { id: 'castrillo', blurb: 'Un torreón medieval y un equipo de veteranos que no se rinde.', division: 3, name: 'SD Castrillo', short: 'SDC', city: 'Castrillo de la Sierra', stadium: 'El Torreón', founded: 1972, colors: ['#4a148c', '#e0e0e0'], pattern: 'chevron', base: 53, formation: '5-3-2' },
+  { id: 'villafria', blurb: 'Frío, niebla y un campo pequeño donde nadie gana fácil.', division: 3, name: 'CD Villafría', short: 'CDV', city: 'Villafría', stadium: 'La Escarcha', founded: 1961, colors: ['#90caf9', '#0d47a1'], pattern: 'quarters', base: 56, formation: '4-3-3' },
+  { id: 'arenales', blurb: 'Club de verano y turistas: llena el estadio en agosto y lo vacía en febrero.', division: 3, name: 'UD Arenales', short: 'UDR', city: 'Arenales del Sol', stadium: 'Las Dunas', founded: 1977, colors: ['#ffb300', '#3e2723'], pattern: 'cross', base: 55, formation: '4-4-2' },
+  { id: 'riosur', blurb: 'El embarcadero de Riosur ve pasar a sus promesas camino de Segunda.', division: 3, name: 'CD Riosur', short: 'CDR', city: 'Riosur', stadium: 'El Embarcadero', founded: 1945, colors: ['#c62828', '#263238'], pattern: 'hoops', base: 57, formation: '4-2-3-1' },
 ];
 
 export const PLAYABLE = CLUBS.filter((c) => c.playable);
@@ -87,6 +101,8 @@ export const STYLE: Record<string, Approach> = {
   albaran: 'ofensivo', valdeluz: 'equilibrado', brenia: 'contragolpe', olmedo: 'equilibrado', oriana: 'ofensivo',
   fuenteroja: 'defensivo', calatrava: 'contragolpe', alcores: 'defensivo', mirabel: 'ofensivo', tormes: 'equilibrado',
   vegarrubia: 'equilibrado', puebla: 'ofensivo', altamar: 'contragolpe', cardenal: 'defensivo', valdeforja: 'equilibrado', robledal: 'ofensivo',
+  alameda: 'equilibrado', pedregal: 'defensivo', marisma: 'contragolpe', minera: 'equilibrado', olivares: 'defensivo', puertoviejo: 'ofensivo',
+  castrillo: 'defensivo', villafria: 'equilibrado', arenales: 'ofensivo', riosur: 'contragolpe',
 };
 /** Rasgos de estadio: ventaja de local distinta de la normal (1.1). */
 export const HOME_ADV: Record<string, number> = { sierranegra: 1.2, montalban: 1.13 };
@@ -97,7 +113,68 @@ export const CLUB_TRAIT: Record<string, string> = {
 };
 export const INITIAL_LEAGUE = ['montalban', 'puertoclaro', 'sierranegra', 'albaran', 'valdeluz', 'brenia', 'olmedo', 'oriana', 'fuenteroja', 'calatrava'];
 export const SECOND_DIVISION = CLUBS.filter((c) => c.division === 2).map((c) => c.id);
+export const THIRD_DIVISION = CLUBS.filter((c) => c.division === 3).map((c) => c.id);
 export const profile = (id: string) => CLUBS.find((c) => c.id === id)!;
+export const divisionOf = (id: string): Division => profile(id).division ?? 1;
+export const tierClubs = (d: Division) => CLUBS.filter((c) => (c.division ?? 1) === d).map((c) => c.id);
+
+/** Rasgo de la junta: los clásicos lo tienen fijado; el resto sale de su identidad. */
+const BOARD_TRAITS: Record<string, BoardTrait> = { montalban: 'impaciente', puertoclaro: 'vendedor', sierranegra: 'paciente', salinas: 'impaciente' };
+const TRAIT_POOL: BoardTrait[] = ['impaciente', 'paciente', 'vendedor', 'canterano'];
+export function boardTrait(id: string): BoardTrait {
+  if (BOARD_TRAITS[id]) return BOARD_TRAITS[id];
+  let h = 7;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return TRAIT_POOL[h % TRAIT_POOL.length];
+}
+export const BOARD_TRAIT_LABEL: Record<BoardTrait, string> = { impaciente: 'Junta impaciente', paciente: 'Junta paciente', vendedor: 'Junta vendedora', canterano: 'Junta canterana' };
+
+/** Objetivo con el que arranca un club en su división, según su nivel entre los de su escalón. */
+export function startObjective(id: string): number {
+  const d = divisionOf(id);
+  const rank = CLUBS.filter((c) => (c.division ?? 1) === d).sort((a, b) => b.base - a.base).findIndex((c) => c.id === id) + 1;
+  if (d === 1) return rank === 1 ? 1 : rank <= 3 ? 3 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
+  return rank === 1 ? 1 : rank <= 2 ? 2 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
+}
+
+/**
+ * Finanzas de cualquier club (para poder dirigirlo). Los cuatro clásicos tienen las suyas calibradas;
+ * el resto se calcula a partir de la masa salarial que se espera de su nivel, para que los números cuadren.
+ */
+export function clubFinances(id: string): Playable {
+  const p = profile(id);
+  if (p.playable) return p.playable;
+  const d = divisionOf(id);
+  const wages = 22 * baseWage(p.base, 26);
+  const budget = roundMoney(wages * ({ 1: 1.3, 2: 0.9, 3: 0.75 } as const)[d]);
+  return {
+    tier: p.base >= 72 ? 'grande' : p.base >= 66 ? 'medio' : 'modesto',
+    tagline: DIVISION_TITLE[d],
+    story: p.blurb ?? '',
+    budget,
+    sponsor: roundMoney(wages * 0.3),
+    tv: roundMoney(wages * 0.55),
+    gate: roundMoney(wages * 0.025),
+    bonus: roundMoney(wages * 0.2),
+    objective: startObjective(id),
+  };
+}
+
+/** Nivel del estadio de cada club: 3 en Primera, 2 en Segunda, 1 en Tercera (con alguna excepción histórica). */
+const STADIUM_LEVEL: Record<string, 1 | 2 | 3> = { sierranegra: 1, puertoclaro: 2 };
+export const stadiumLevelFor = (id: string, d: Division): 1 | 2 | 3 => STADIUM_LEVEL[id] ?? (d === 1 ? 3 : d === 2 ? 2 : 1);
+
+/** Tres ofertas de banquillo sorteadas de una división: fijas para una misma semilla. */
+export function draftOffers(seed: number, d: Division, n = 3): string[] {
+  let s = (seed ^ (d * 0x9e3779b1)) >>> 0;
+  const ids = tierClubs(d);
+  for (let i = ids.length - 1; i > 0; i--) {
+    s = (Math.imul(s ^ (s >>> 15), 2246822507) + 0x6d2b79f5) >>> 0;
+    const j = s % (i + 1);
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+  }
+  return ids.slice(0, n);
+}
 
 /** Gigantes y aspirantes del continente: los rivales de la Copa Continental. */
 export interface GuestProfile extends ClubIdentity { base: number; formation: Formation; style: Approach; nat: string }
@@ -288,7 +365,7 @@ export function assignNumbers(squad: Player[]) {
 
 export function makeClub(rng: Rng, id: string, aiOffset: number): Club {
   const prof = profile(id);
-  const base = prof.base + (prof.playable ? 0 : aiOffset);
+  const base = prof.base + aiOffset;
   const squad = generateSquad(rng, base, id === 'puertoclaro' ? 0.4 : 0.15);
   const captain = squad[10];
   return {

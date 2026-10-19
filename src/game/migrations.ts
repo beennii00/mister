@@ -1,11 +1,12 @@
 // Versionado del estado de la carrera: migraciones puras y validación estructural.
 // Regla: un guardado nunca se descarta en silencio. Si no se puede migrar o validar, se pone en cuarentena.
 import type { Career } from './types';
-import { CLUBS, DIFFICULTY, HOME_ADV, STYLE, makeClub } from './data';
+import { CLUBS, DIFFICULTY, HOME_ADV, STYLE, makeClub, stadiumLevelFor } from './data';
 import { computeTable, makeFixtures } from './league';
+import { pickIdol } from './club';
 import { makeRng, type Rng } from './rng';
 
-export const SCHEMA = 5;
+export const SCHEMA = 6;
 
 type Raw = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -58,7 +59,7 @@ const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
       const rng = makeRng((Number(c.seed) ^ 0x5eed5) >>> 0);
       const present = new Set(clubs.map((cl) => cl.id));
       const offset = DIFFICULTY[c.difficulty as keyof typeof DIFFICULTY]?.ai ?? 0;
-      const created = CLUBS.filter((pr) => !present.has(pr.id)).slice(0, clubs.length).map((pr) => ({ ...makeClub(rng, pr.id, offset), division: 2 }));
+      const created = CLUBS.filter((pr) => (pr.division ?? 1) < 3 && !present.has(pr.id)).slice(0, clubs.length).map((pr) => ({ ...makeClub(rng, pr.id, offset), division: 2 }));
       clubs.push(...created);
       second = created.map((cl) => cl.id);
       const played = c.phase === 'season' ? Number(c.md) - 1 : Infinity;
@@ -78,6 +79,45 @@ const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
       stats: { cups: 0, euroTitles: 0, promotions: 0, ...c.stats },
       mods: { cupBonus: 0, ...c.mods },
       ...(c.pendingSeason ? { pendingSeason: { division: 1, promoted, ...c.pendingSeason } } : {}),
+    };
+  },
+  // v6: pirámide de tres divisiones, mercado de banquillos, ídolo de la grada, despacho y estadio.
+  // La Tercera se crea con resultados para las jornadas ya jugadas; la partida sigue en su división.
+  5: (c) => {
+    const clubs: Raw[] = [...(c.clubs ?? [])];
+    let fixtures: Raw[] = Array.isArray(c.fixtures) ? c.fixtures : [];
+    let third: string[] = clubs.filter((cl) => cl.division === 3).map((cl) => cl.id);
+    if (!third.length) {
+      const rng = makeRng((Number(c.seed) ^ 0x7e7ce5a) >>> 0);
+      const present = new Set(clubs.map((cl) => cl.id));
+      const offset = DIFFICULTY[c.difficulty as keyof typeof DIFFICULTY]?.ai ?? 0;
+      const created = CLUBS.filter((pr) => pr.division === 3 && !present.has(pr.id)).map((pr) => ({ ...makeClub(rng, pr.id, offset), division: 3 }));
+      clubs.push(...created);
+      third = created.map((cl) => cl.id);
+      const played = c.phase === 'season' ? Number(c.md) - 1 : Infinity;
+      const f3 = makeFixtures(third, rng, Number(c.season)).map((f) => (f.md <= played ? { ...f, result: quickScore(rng) } : f));
+      fixtures = [...fixtures, ...f3].sort((a, b) => a.md - b.md);
+    }
+    const me = clubs.find((cl) => cl.id === c.clubId);
+    const division = me?.division ?? 1;
+    const level = stadiumLevelFor(String(c.clubId), division);
+    const second = clubs.filter((cl) => cl.division === 2).map((cl) => cl.id);
+    return {
+      ...c,
+      version: 6,
+      clubs,
+      fixtures,
+      startDivision: typeof c.startDivision === 'number' ? c.startDivision : division,
+      jobOffers: Array.isArray(c.jobOffers) ? c.jobOffers : [],
+      facilities: c.facilities ?? { level, baseLevel: level, built: [] },
+      idolId: c.idolId ?? (me ? pickIdol(me.squad) : undefined),
+      officeNext: typeof c.officeNext === 'number' ? c.officeNext : 0,
+      ...(c.pendingSeason ? { pendingSeason: {
+        down2: computeTable(second, fixtures as Career['fixtures']).slice(-2).map((r) => r.clubId),
+        up3: computeTable(third, fixtures as Career['fixtures']).slice(0, 2).map((r) => r.clubId),
+        clubId: c.clubId,
+        ...c.pendingSeason,
+      } } : {}),
     };
   },
 };
@@ -102,10 +142,14 @@ export function validateCareer(c: unknown): string | null {
   const k = c as Raw;
   if (k.version !== SCHEMA) return `Versión inesperada (${k.version})`;
   if (typeof k.id !== 'string' || typeof k.clubId !== 'string' || typeof k.manager !== 'string') return 'Faltan datos básicos de la carrera';
-  if (!['season', 'season_end', 'fired'].includes(k.phase)) return 'Fase de carrera desconocida';
+  if (!['season', 'season_end', 'unemployed', 'fired'].includes(k.phase)) return 'Fase de carrera desconocida';
   for (const f of ['season', 'md', 'balance', 'year', 'seed', 'fans']) if (!num(k[f])) return `Valor no numérico en «${f}»`;
   if (!Array.isArray(k.clubs) || k.clubs.length < 4) return 'La liga está incompleta';
-  if (k.clubs.some((cl: Raw) => cl?.division !== 1 && cl?.division !== 2)) return 'Club sin división';
+  if (k.clubs.some((cl: Raw) => ![1, 2, 3].includes(cl?.division))) return 'Club sin división';
+  if (!Array.isArray(k.jobOffers) || k.jobOffers.some((o: Raw) => typeof o?.clubId !== 'string' || !k.clubs.some((cl: Raw) => cl.id === o.clubId))) return 'Ofertas de banquillo dañadas';
+  if (k.phase === 'unemployed' && !k.jobOffers.length) return 'En el paro sin ofertas';
+  if (!k.facilities || ![1, 2, 3].includes(k.facilities.level) || !Array.isArray(k.facilities.built)) return 'Estadio dañado';
+  if (!num(k.officeNext) || ![1, 2, 3].includes(k.startDivision)) return 'Faltan datos del despacho';
   if (!Array.isArray(k.guests) || !Array.isArray(k.cups)) return 'Faltan los cuadros de copa';
   for (const g of k.guests) if (!Array.isArray(g?.squad) || typeof g?.id !== 'string') return 'Rival europeo dañado';
   for (const cup of k.cups) if (!['copa', 'europa'].includes(cup?.id) || !Array.isArray(cup?.rounds) || cup.rounds.some((r: Raw) => !Array.isArray(r?.ties) || !num(r?.md))) return 'Cuadro de copa dañado';

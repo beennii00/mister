@@ -1,9 +1,10 @@
 // Mercado de fichajes: generación de objetivos, compras, ventas, ofertas y renovaciones.
 import type { Career, MarketPlayer, Offer, Player, Position } from './types';
-import { FOREIGN_CLUBS, POSITION_LABEL, assignNumbers, baseWage, emptySeason, makePlayer, playerValue, roundMoney, uid } from './data';
+import { FOREIGN_CLUBS, POSITION_LABEL, assignNumbers, boardTrait, baseWage, emptySeason, makePlayer, playerValue, roundMoney, uid } from './data';
 import { club, userClub } from './league';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
+import { addNews, board, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
+import { pickIdol } from './club';
 import { rumorText, saleText, signingText } from './narrative';
 import { onSale, onSigning, renewBlocker, stanceOf } from './promises';
 
@@ -131,6 +132,9 @@ export function executeSale(c: Career, p: Player, amount: number, buyer: string,
   const profit = p.boughtFor !== undefined && amount > p.boughtFor ? amount - p.boughtFor : 0;
   if (profit > 0) c.stats.profitSales++;
   if (star) { moraleAll(c, -4); fans(c, -5); }
+  // Vender al ídolo castiga el doble; una junta vendedora celebra cobrar lo que vale
+  if (c.idolId === p.id) { fans(c, -10); c.idolId = pickIdol(cl.squad); }
+  if (boardTrait(c.clubId) === 'vendedor' && amount >= playerValue(p)) board(c, 3);
   if (cl.captainId === p.id) {
     const next = [...cl.squad].sort((a, b) => Number(b.personality === 'lider') - Number(a.personality === 'lider') || b.age - a.age)[0];
     cl.captainId = next?.id;
@@ -195,6 +199,7 @@ export function renewContract(career: Career, playerId: string): TxResult {
     p.wage = t.wage;
     p.contract = t.years;
     moraleOne(p, 8);
+    if (c.idolId === p.id) fans(c, 4); // renovar al ídolo dispara el apoyo
     return { ok: true, msg: `${p.name} renueva ${t.years} temporadas (${fmtMoney(t.wage)}/año).` };
   });
 }

@@ -1,7 +1,9 @@
 // Orquestación de la carrera: creación, jornadas y consecuencias.
 import type { Career, Club, Cup, CupRound, CupTie, Difficulty, HalftimeChange, LiveMatch, MatchResult, Player } from './types';
-import { DIFFICULTY, INITIAL_LEAGUE, SECOND_DIVISION, makeClub, profile, roundMoney } from './data';
-import { club, nextFixture, objectiveText, positionOf, seasonFixtures, table, totalMatchdays, userClub } from './league';
+import { DIFFICULTY, INITIAL_LEAGUE, SECOND_DIVISION, THIRD_DIVISION, clubFinances, divisionOf, makeClub, roundMoney } from './data';
+import { club, nextFixture, objectiveText, positionOf, seasonFixtures, table, totalMatchdays, userClub, userDivision } from './league';
+import { gateMult, hasFacility, initFacilities, pickIdol, progressFacilities } from './club';
+import { sack, sackLine } from './jobs';
 import { CUP_PRIZE, advanceCup, createCups, penalties } from './cups';
 import { APPROACHES, autoLineup, clubStrength } from './team';
 import { aiApproach, applyHalftime, autoHalftime, buildSheet, finishMatch, playMinutes, simulateMatch, startMatch, type MatchClubs, type Side } from './sim';
@@ -23,8 +25,8 @@ export function createCareer(o: NewCareerOptions): Career {
   const rng = makeRng(o.seed);
   const diff = DIFFICULTY[o.difficulty];
   const perks = o.perks ?? [];
-  const fin = profile(o.clubId).playable!;
-  const clubs = [...INITIAL_LEAGUE, ...SECOND_DIVISION].map((id) => makeClub(rng, id, diff.ai));
+  const fin = clubFinances(o.clubId);
+  const clubs = [...INITIAL_LEAGUE, ...SECOND_DIVISION, ...THIRD_DIVISION].map((id) => makeClub(rng, id, id === o.clubId ? 0 : diff.ai));
   const balance = roundMoney(fin.budget * diff.budget * (perks.includes('mecenas') ? 1.15 : 1));
   const c: Career = {
     version: SCHEMA,
@@ -63,7 +65,12 @@ export function createCareer(o: NewCareerOptions): Career {
     promises: [],
     memories: [],
     credibility: 70,
+    startDivision: divisionOf(o.clubId),
+    jobOffers: [],
+    facilities: initFacilities(o.clubId, divisionOf(o.clubId)),
+    officeNext: 0,
   };
+  c.idolId = pickIdol(userClub(c).squad);
   ensureLineup(c);
   c.market = generateMarket(c, rng);
   c.challenges = newChallenges(c, rng);
@@ -123,7 +130,11 @@ function applyMatch(c: Career, r: MatchResult, H: Club, A: Club) {
     if (!e.playerId) continue;
     const p = H.squad.find((x) => x.id === e.playerId) ?? A.squad.find((x) => x.id === e.playerId);
     if (!p) continue;
-    if (e.type === 'lesion') p.out = { kind: 'lesion', matches: e.matches ?? 1 };
+    if (e.type === 'lesion') {
+      const mine = p.id && userClub(c).squad.includes(p);
+      const matches = (e.matches ?? 1) - (mine && hasFacility(c, 'rendimiento') && (e.matches ?? 1) <= 2 ? 1 : 0);
+      if (matches > 0) p.out = { kind: 'lesion', matches };
+    }
     if (e.type === 'roja') { p.season.red++; p.out = { kind: 'sancion', matches: 1 }; }
     if (e.type === 'amarilla') {
       p.season.yellow++;
@@ -350,6 +361,25 @@ export function simulateUntilDecision(career: Career, max = 99): QuickSim {
   return { career: c, results, stop: 'limit' };
 }
 
+/**
+ * Partido de otra división, simulado en un instante: goles de Poisson según la fuerza de cada club y la ventaja
+ * de campo. Es determinista (usa el mismo generador) y suma la titularidad del once probable para su desarrollo.
+ */
+function lightMatch(f: { result?: { hg: number; ag: number } }, H: Club, A: Club, strength: Map<string, number>, rng: Rng) {
+  const diff = (strength.get(H.id)! - strength.get(A.id)!) * 0.045;
+  const goals = (lambda: number) => {
+    let k = 0, pr = Math.exp(-lambda), sum = pr;
+    const u = rng.next();
+    while (u > sum && k < 9) { k++; pr *= lambda / k; sum += pr; }
+    return k;
+  };
+  f.result = { hg: goals(1.3 * Math.exp(diff) * H.homeAdv / 1.1), ag: goals(1.05 * Math.exp(-diff)) };
+  for (const cl of [H, A]) for (const id of autoLineup(cl.squad, cl.formation)) {
+    const p = id ? cl.squad.find((x) => x.id === id) : undefined;
+    if (p) p.season.apps++;
+  }
+}
+
 function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOutcome {
   if (userRes.comp) return completeCupTie(c, userRes, rng);
   const before = table(c);
@@ -362,8 +392,10 @@ function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOu
   applyMatch(c, userRes, club(c, uf.home), club(c, uf.away));
   c.results.push(userRes);
 
+  const myDivision = userDivision(c);
   for (const f of c.fixtures.filter((x) => x.md === c.md && x.id !== uf.id)) {
     const H = club(c, f.home), A = club(c, f.away);
+    if (H.division !== myDivision) { lightMatch(f, H, A, strength, rng); continue; }
     const sheet = (cl: Club, opp: Club, isHome: boolean) =>
       buildSheet(cl, autoLineup(cl.squad, cl.formation), cl.formation, aiApproach(cl, strength.get(cl.id)!, strength.get(opp.id)!, isHome, rng));
     const r = simulateMatch(sheet(H, A, true), sheet(A, H, false), rng, { season: c.season, md: c.md, fixtureId: f.id });
@@ -376,7 +408,7 @@ function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOu
   for (const cl of [...c.clubs, ...c.guests]) {
     const isUser = cl.id === c.clubId;
     for (const p of cl.squad) {
-      const rec = 0.55 - (isUser && c.mods.staffCuts ? 0.15 : 0);
+      const rec = 0.55 - (isUser && c.mods.staffCuts ? 0.15 : 0) + (isUser && hasFacility(c, 'rendimiento') ? 0.1 : 0);
       p.fitness = clamp(Math.round(p.fitness + (100 - p.fitness) * rec + (p.personality === 'profesional' ? 3 : 0)), 30, 100);
       if (p.out && wasOut.has(p.id)) {
         p.out.matches--;
@@ -409,7 +441,8 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   // Finanzas de la jornada
   const fin = finances(c);
   const total = totalMatchdays(c);
-  if (home) money(c, roundMoney(fin.gate * (0.7 + (c.fans / 100) * 0.45) * (c.mods.stadiumNamed ? 0.9 : 1)), `Taquilla J${c.md}`);
+  if (home) money(c, roundMoney(fin.gate * gateMult(c.facilities) * (0.7 + (c.fans / 100) * 0.45) * (c.mods.stadiumNamed ? 0.9 : 1)), `Taquilla J${c.md}`);
+  if (hasFacility(c, 'palcos')) money(c, roundMoney(fin.gate * 0.3 * incomeFactor(c)), `Palcos y área comercial J${c.md}`);
   money(c, roundMoney(((fin.sponsor + fin.tv) * incomeFactor(c)) / total), `TV y patrocinio J${c.md}`);
   money(c, -roundMoney(wageBill(c) / total), `Salarios J${c.md}`);
   if (c.mods.loanLeft > 0) {
@@ -425,6 +458,13 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   if (c.md >= 6) board(c, pos > c.board.target + 2 ? -1.0 : pos <= c.board.target ? 0.8 : 0);
   if (c.balance < 0) board(c, -2);
   fans(c, res === 'W' ? 3 + (gf - ga >= 3 ? 2 : 0) : res === 'L' ? -3 : -0.5);
+  if (home && res === 'L' && hasFacility(c, 'palcos')) fans(c, -2); // el palco perdona menos
+  // El ídolo de la grada: si marca, la afición se dispara; si se queda fuera sin estar de baja, lo castiga
+  const idol = me.squad.find((p) => p.id === c.idolId);
+  if (idol) {
+    if (r.events.some((e) => e.type === 'gol' && e.playerId === idol.id)) fans(c, 2);
+    else if (!r.lineups[home ? 'home' : 'away'].includes(idol.id) && !idol.out) fans(c, -1);
+  }
 
   // La palabra del míster: el motor comprueba cada promesa con lo que ha pasado en el campo
   trackPromises(c, r, rng);
@@ -483,6 +523,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   checkChallenges(c);
   c.offers = c.offers.filter((o) => o.expiresMd > c.md);
   c.md++;
+  progressFacilities(c);
   if (c.md % 6 === 0) c.market = generateMarket(c, rng);
   if (c.md === Math.floor(total / 2) + 1) aiTransferWindow(c, rng, 'invierno', leaguePositions(c));
 
@@ -493,9 +534,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   }
   maybeIncomingOffer(c, rng);
   maybeTriggerEvent(c, rng, c.difficulty === 'dificil' ? 0.65 : c.difficulty === 'facil' ? 0.5 : 0.58);
-  if (c.md > 5 && c.board.confidence < DIFFICULTY[c.difficulty].sackAt) {
-    c.phase = 'fired';
-    c.firedReason = `La junta ha perdido la confianza en ti (${Math.round(c.board.confidence)}/100) tras la jornada ${c.md - 1}.`;
-    c.events = [];
+  if (c.md > 5 && c.board.confidence < sackLine(c)) {
+    sack(c, `La junta ha perdido la confianza en ti (${Math.round(c.board.confidence)}/100) tras la jornada ${c.md - 1}.`, rng);
   }
 }

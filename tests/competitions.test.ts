@@ -34,14 +34,13 @@ function playTo(c: Career, md = Infinity): Career {
 }
 
 describe('dos divisiones', () => {
-  test('1ª y 2ª tienen diez clubes y su propia liguilla en las mismas jornadas', () => {
+  test('las tres divisiones tienen diez clubes y su propia liguilla en las mismas jornadas', () => {
     const c = fresh();
-    expect(divisionClubs(c, 1)).toHaveLength(10);
-    expect(divisionClubs(c, 2)).toHaveLength(10);
+    for (const d of [1, 2, 3] as const) expect(divisionClubs(c, d)).toHaveLength(10);
     expect(totalMatchdays(c)).toBe(18);
-    for (let md = 1; md <= 18; md++) expect(c.fixtures.filter((f) => f.md === md)).toHaveLength(10);
-    const second = new Set(divisionClubs(c, 2).map((x) => x.id));
-    expect(c.fixtures.every((f) => second.has(f.home) === second.has(f.away))).toBe(true);
+    for (let md = 1; md <= 18; md++) expect(c.fixtures.filter((f) => f.md === md)).toHaveLength(15);
+    const divOf = new Map(c.clubs.map((x) => [x.id, x.division]));
+    expect(c.fixtures.every((f) => divOf.get(f.home) === divOf.get(f.away))).toBe(true);
   });
 
   test('al terminar, los dos últimos de 1ª bajan y los dos primeros de 2ª suben con sus plantillas', () => {
@@ -83,13 +82,14 @@ describe('dos divisiones', () => {
     const next = startNextSeason(c, []);
     expect(userDivision(next)).toBe(2);
     expect(table(next)).toHaveLength(10);
-    expect(objectiveText(next)).toMatch(/Segunda|Subir|ascenso|Mitad|cola/);
+    expect(objectiveText(next)).toMatch(/Segunda|Subir|ascenso|Mitad|descenso/);
   });
 
-  test('si la junta ya no confía, el descenso sí cuesta el puesto', () => {
+  test('si la junta ya no confía, el descenso sí cuesta el puesto (y llegan ofertas de emergencia)', () => {
     const c = lastPlace(20);
-    expect(c.phase).toBe('fired');
+    expect(c.phase).toBe('unemployed');
     expect(c.firedReason).toMatch(/descendido/);
+    expect(c.jobOffers.map((o) => o.kind)).toEqual(['emergencia', 'emergencia']);
   });
 
   test('se puede empezar en Segunda con la Operación Ascenso', () => {
@@ -107,7 +107,8 @@ describe('copas', () => {
   test('la Copa Meridional se juega entera entre semana y corona a un campeón', () => {
     const c = playTo(fresh('puertoclaro', 31));
     const copa = c.cups.find((x) => x.id === 'copa')!;
-    expect(copa.rounds.map((r) => r.ties.length)).toEqual([4, 8, 4, 2, 1]);
+    expect(copa.rounds.map((r) => r.ties.length)).toEqual([14, 8, 4, 2, 1]);
+    expect(copa.seeded).toHaveLength(2);
     expect(copa.rounds.every((r) => r.ties.every((t) => t.winner === t.home || t.winner === t.away))).toBe(true);
     for (let k = 1; k < copa.rounds.length; k++) {
       const entrants = new Set(copa.rounds[k].ties.flatMap((t) => [t.home, t.away]));
@@ -239,18 +240,19 @@ describe('guardado v5', () => {
   /** Reconstruye cómo era un guardado v4: una sola división, clubes de reserva y sin copas. */
   function asV4(c: Career): Record<string, unknown> {
     const v4 = structuredClone(c) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-    const second = new Set(divisionClubs(c, 2).map((x) => x.id));
     v4.version = 4;
-    v4.clubs = v4.clubs.filter((cl: { id: string }) => !second.has(cl.id)).map(({ division: _d, ...cl }: Record<string, unknown>) => cl); // eslint-disable-line @typescript-eslint/no-unused-vars
-    v4.fixtures = v4.fixtures.filter((f: { home: string }) => !second.has(f.home));
+    const first = new Set(divisionClubs(c, 1).map((x) => x.id));
+    v4.clubs = v4.clubs.filter((cl: { id: string }) => first.has(cl.id)).map(({ division: _d, ...cl }: Record<string, unknown>) => cl); // eslint-disable-line @typescript-eslint/no-unused-vars
+    v4.fixtures = v4.fixtures.filter((f: { home: string }) => first.has(f.home));
     v4.reserveClubs = ['alcores', 'mirabel', 'tormes'];
     delete v4.guests; delete v4.cups;
     delete v4.stats.cups; delete v4.stats.euroTitles; delete v4.stats.promotions;
     delete v4.mods.cupBonus;
+    delete v4.startDivision; delete v4.jobOffers; delete v4.facilities; delete v4.idolId; delete v4.officeNext;
     return v4;
   }
 
-  test('un guardado v4 a mitad de temporada migra a v5 con la 2ª creada y al día', () => {
+  test('un guardado v4 a mitad de temporada migra (v4 → v5 → v6) con la 2ª y la 3ª creadas y al día', () => {
     const c = playTo(fresh('puertoclaro', 9), 4);
     storage.setItem('mister:career', JSON.stringify({ format: 'mister-save', schema: 4, rev: 3, career: asV4(c) }));
     storage.setItem('mister:career:rev', '3');
@@ -261,10 +263,10 @@ describe('guardado v5', () => {
     expect(res.migratedFrom).toBe(4);
     expect(m.version).toBe(SCHEMA);
     expect(validateCareer(m)).toBeNull();
-    expect(divisionClubs(m, 1)).toHaveLength(10);
-    expect(divisionClubs(m, 2)).toHaveLength(10);
+    for (const d of [1, 2, 3] as const) expect(divisionClubs(m, d)).toHaveLength(10);
     expect(table(m, 2).every((r) => r.p === m.md - 1)).toBe(true);
-    expect(m.fixtures.filter((f) => f.md === m.md && !f.result)).toHaveLength(10);
+    expect(table(m, 3).every((r) => r.p === m.md - 1)).toBe(true);
+    expect(m.fixtures.filter((f) => f.md === m.md && !f.result)).toHaveLength(15);
     expect(m).toMatchObject({ md: c.md, balance: c.balance, cups: [], guests: [], mods: { cupBonus: 0 } });
     expect(m.stats).toMatchObject({ cups: 0, euroTitles: 0, promotions: 0 });
     expect('reserveClubs' in m).toBe(false);

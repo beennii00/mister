@@ -233,6 +233,16 @@ export const CREST_STYLE: Record<string, { shape: Shape; emblem: Emblem }> = {
   cardenal: { shape: 'torre', emblem: 'corona' },
   valdeforja: { shape: 'frances', emblem: 'castillo' },
   robledal: { shape: 'redondo', emblem: 'hoja' },
+  alameda: { shape: 'escudo', emblem: 'hoja' },
+  pedregal: { shape: 'torre', emblem: 'montes' },
+  marisma: { shape: 'ovalo', emblem: 'ancla' },
+  minera: { shape: 'escudo', emblem: 'castillo' },
+  olivares: { shape: 'almendra', emblem: 'arbol' },
+  puertoviejo: { shape: 'frances', emblem: 'olas' },
+  castrillo: { shape: 'torre', emblem: 'estrella' },
+  villafria: { shape: 'redondo', emblem: 'gota' },
+  arenales: { shape: 'almendra', emblem: 'sol' },
+  riosur: { shape: 'frances', emblem: 'puente' },
 };
 
 const EMBLEMS: Record<Emblem, string[]> = {
