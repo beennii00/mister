@@ -1,25 +1,20 @@
 import { useState } from 'react';
-import type { Difficulty, Meta } from '../game/types';
-import { CLUB_TRAIT, DIFFICULTY, LEAGUE_NAME, PLAYABLE } from '../game/data';
-import { fmtMoney } from '../game/common';
-import { objectiveLabel } from '../game/league';
+import type { Difficulty, Division, Meta } from '../game/types';
+import { DIFFICULTY, LEAGUE_NAME, clubFinances, draftOffers, profile } from '../game/data';
 import { legacyPoints } from '../game/progression';
 import { restoreBackup } from '../game/save';
 import type { NewCareerOptions } from '../game/career';
 import type { Career } from '../game/types';
 import { PerkShop } from './Achievements';
 import { ImportButton } from './Recovery';
-import { Crest, Icon } from './kit';
-import { Portrait, Shirt, kitOf } from './art';
+import { Icon } from './kit';
+import { ClubDossier } from './Dossier';
 
-// Lo esencial de cada club en dos líneas, y su rasgo de estadio como etiqueta
-const PITCH: Record<string, string> = {
-  montalban: 'Catorce ligas y una década sin ganar ninguna. Aquí no basta con competir.',
-  puertoclaro: 'Club obrero con la mejor academia del país. Vende talento para sobrevivir.',
-  sierranegra: 'Recién ascendido, con deudas y un vestuario de supervivientes. Cada punto vale oro.',
-  salinas: 'Doce años en Segunda y una grada que no se rinde. La junta quiere volver a Primera ya.',
-};
-const TRAIT_TAG: Record<string, string> = { montalban: 'Grada que aprieta al rival', puertoclaro: 'Cantera que da promesas', sierranegra: 'Fortín en altura' };
+const START: { d: Division; label: string; hint: string }[] = [
+  { d: 3, label: 'Tercera', hint: 'Recomendado: del barro a la gloria.' },
+  { d: 2, label: 'Segunda', hint: 'Un club con historia que quiere volver arriba.' },
+  { d: 1, label: 'Primera', hint: 'Los clásicos: presión desde el primer día.' },
+];
 
 const dailySeed = () => {
   const d = new Date().toISOString().slice(0, 10);
@@ -30,9 +25,14 @@ const dailySeed = () => {
 
 export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { meta: Meta; setMeta: (fn: (m: Meta) => Meta) => void; onStart: (o: NewCareerOptions) => void; onRestore: (c: Career) => void; onError: (msg: string) => void }) {
   const [name, setName] = useState('');
-  const [clubId, setClubId] = useState('puertoclaro');
+  const [tier, setTier] = useState<Division>(3);
+  const [draw, setDraw] = useState(() => Math.floor(Math.random() * 2 ** 31));
+  const [picked, setPicked] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [daily, setDaily] = useState(false);
+  // Tres banquillos sobre la mesa: fijos en el reto del día; si no, se pueden volver a sortear
+  const offers = draftOffers(daily ? dailySeed() : draw, tier);
+  const clubId = picked && offers.includes(picked) ? picked : offers[0];
   const backup = restoreBackup();
   const valid = name.trim().length >= 2;
 
@@ -55,35 +55,22 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
 
       <form className="ob-form" onSubmit={(e) => { e.preventDefault(); if (valid) onStart({ manager: name, clubId, difficulty, seed: daily ? dailySeed() : Math.floor(Math.random() * 2 ** 31), daily, perks: meta.perks }); }}>
         <section className="ob-step">
-          <h2><span>01</span> Elige tu club</h2>
+          <h2><span>01</span> Tres banquillos sobre la mesa</h2>
+          <div className="ob-start">
+            <div className="seg seg-lg" role="radiogroup" aria-label="Punto de partida">
+              {START.map((x) => (
+                <button type="button" key={x.d} role="radio" aria-checked={tier === x.d} className={tier === x.d ? 'on' : ''} onClick={() => setTier(x.d)}>{x.label}</button>
+              ))}
+            </div>
+            <p className="muted small">{START.find((x) => x.d === tier)!.hint}</p>
+            {!daily && <button type="button" className="link ob-reroll" onClick={() => { setDraw((n) => n + 1); setPicked(null); }}><Icon name="transfers" size={14} /> Buscar otras 3 ofertas</button>}
+          </div>
           <div className="dossiers">
-            {PLAYABLE.map((c) => {
-              const p = c.playable!;
-              const on = clubId === c.id;
+            {offers.map((id) => {
+              const fin = clubFinances(id);
               return (
-                <article key={c.id} className={`dossier ${on ? 'on' : ''}`} onClick={() => setClubId(c.id)} style={{ ['--club-a' as string]: c.colors[0], ['--club-b' as string]: c.colors[1] }}>
-                  <div className="dossier-head">
-                    <Crest club={c} size={64} />
-                    <Shirt club={c} size={40} />
-                    <span className="nego-art"><Portrait seed={`${c.id}:presidente`} role="presidente" kit={kitOf(c)} size={44} label={`Presidente del ${c.name}`} /></span>
-                    {c.division === 2
-                      ? <span className="cc-diff cc-ascenso">Segunda · Ascenso</span>
-                      : <span className={`cc-diff cc-${p.tier}`}>{{ grande: 'Presión máxima', medio: 'Equilibrio', modesto: 'Supervivencia' }[p.tier]}</span>}
-                  </div>
-                  <div>
-                    <h3 className="dossier-name">{c.name}</h3>
-                    <span className="dossier-demand">Exige: <b>{objectiveLabel(p.objective, c.division ?? 1)}</b></span>
-                  </div>
-                  <p className="dossier-story">{PITCH[c.id]}</p>
-                  {TRAIT_TAG[c.id] && <p className="dossier-trait" title={CLUB_TRAIT[c.id]}><Icon name="home" size={13} /> {TRAIT_TAG[c.id]}</p>}
-                  <dl className="cc-stats">
-                    <div><dt>Nivel del once</dt><dd>{c.base}</dd></div>
-                    <div><dt>Presupuesto</dt><dd>{fmtMoney(p.budget * DIFFICULTY[difficulty].budget)}</dd></div>
-                  </dl>
-                  <button type="button" className={`btn ${on ? 'btn-primary' : 'btn-ghost'} dossier-pick`} aria-pressed={on} onClick={(e) => { e.stopPropagation(); setClubId(c.id); }}>
-                    {on ? <><Icon name="check" size={15} /> Club elegido</> : <>Elegir {c.short}</>}
-                  </button>
-                </article>
+                <ClubDossier key={id} id={id} division={tier} level={profile(id).base} target={fin.objective} budget={fin.budget * DIFFICULTY[difficulty].budget}
+                  on={clubId === id} pickLabel={clubId === id ? 'Banquillo elegido' : `Elegir ${profile(id).short}`} onPick={() => setPicked(id)} />
               );
             })}
           </div>

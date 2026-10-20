@@ -1,12 +1,14 @@
 import type { Career, Club } from '../game/types';
 import { club as clubOf, hasPlayed, nextFixture, objectiveText, positionLabel, positionOf, table, userClub, zoneOf } from '../game/league';
 import { autoLineup, lineupPlayers, teamIndex, type TeamIndex } from '../game/team';
-import { fmtMoney, teamMorale } from '../game/common';
+import { fmtMoney } from '../game/common';
+import { stadiumLevel } from '../game/club';
 import { activePromises, countdown } from '../game/promises';
 import { CHALLENGES } from '../game/progression';
 import type { Screen } from './Shell';
-import { AiBadge, Crest, FormChips, Icon, Meter } from './kit';
+import { AiBadge, Crest, FormChips, Icon } from './kit';
 import { Stadium } from './art';
+import { PulseList } from './Pulse';
 import { RivalBrief, formOf } from './Matchday';
 
 const NEWS_LABEL: Record<string, string> = {
@@ -64,7 +66,6 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
     ...career.cups.flatMap((cup) => cup.rounds.filter((r) => r.md >= career.md).flatMap((r) => r.ties.filter((t) => mine(t) && !t.result).map((t) => ({ id: t.id, md: r.md, home: t.home, away: t.away, chip: cup.id === 'copa' ? 'Copa' : 'Europa', order: 0 })))),
     ...career.fixtures.filter((f) => f.md >= career.md && !f.result && mine(f)).map((f) => ({ id: f.id, md: f.md, home: f.home, away: f.away, chip: `J${f.md}`, order: 1 })),
   ].filter((x) => x.id !== fx?.id).sort((a, b) => a.md - b.md || a.order - b.order).slice(0, 3);
-  const morale = teamMorale(me.squad);
   const injured = me.squad.filter((p) => p.out).length;
   // La cita del palco solo sale si la noticia trae la suya o si la junta tiene algo que advertir
   const quote = lead?.quote ?? (career.board.confidence < 45 || career.credibility < 50 ? boardQuote(career, me.name) : undefined);
@@ -127,7 +128,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
         <aside className="poster" aria-label="Próxima jornada">
           {fx && opp && oppIdx ? (
             <>
-              <Stadium club={home ? me : opp} className="poster-stadium" />
+              <Stadium club={home ? me : opp} level={stadiumLevel(career, (home ? me : opp).id)} className="poster-stadium" />
               <div className="poster-head">{fx.comp ? <><span>{career.cups.find((x) => x.id === fx.comp)?.name}</span><b>{fx.round}</b></> : <><span>Próxima jornada</span><b>J{fx.md}</b></>}</div>
               <div className="poster-teams">
                 {[home ? me : opp, home ? opp : me].map((cl, i) => (
@@ -180,19 +181,15 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
         </section>
 
         <section className="pt-col" aria-labelledby="pt-club">
-          <h4 id="pt-club" className="pt-col-head">El club</h4>
+          <h4 id="pt-club" className="pt-col-head">El club <button className="link" onClick={() => go('club')}>Despacho y estadio</button></h4>
           <p className="pt-goal">
             <b>{objectiveText(career)}</b>
             <span className={!hasPlayed(career) ? 'muted' : onTrack ? 'pos' : pos <= target + 2 ? '' : 'neg'}>
               {hasPlayed(career) ? `${pos}º · ${onTrack ? 'en línea' : pos <= target + 2 ? 'cerca' : 'lejos'}` : 'Por empezar'}
             </span>
           </p>
-          <dl className="pt-meters">
-            <div><dt>Junta</dt><dd>{Math.round(career.board.confidence)}</dd><Meter value={career.board.confidence} tone="auto" compact /></div>
-            <div><dt>Vestuario</dt><dd>{morale}</dd><Meter value={morale} tone="auto" compact /></div>
-            <div><dt>Afición</dt><dd>{Math.round(career.fans)}</dd><Meter value={career.fans} tone="auto" compact /></div>
-            <div><dt>Tu palabra</dt><dd>{Math.round(career.credibility)}</dd><Meter value={career.credibility} tone="auto" compact /></div>
-          </dl>
+          <PulseList career={career} compact />
+          <p className="pt-word">Tu palabra <b className={career.credibility < 40 ? 'neg' : ''}>{Math.round(career.credibility)}</b></p>
           {vows.length > 0 && (
             <ul className="vows" aria-label="Promesas en curso">
               {vows.map((v) => <li key={v.id} className="vow vow-pending"><span className="vow-mark" aria-hidden="true">✎</span><span>{countdown(career, v)}</span></li>)}

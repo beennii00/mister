@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Career, HalftimeChange, MatchResult, Meta } from './game/types';
 import { createCareer, kickoffMatchday, resumeMatchday, simulateUntilDecision, type NewCareerOptions, type QuickSim } from './game/career';
-import { startNextSeason } from './game/season';
+import { acceptJob, startNextSeason } from './game/season';
+import { retire } from './game/jobs';
 import { hasPlayed, positionLabel, positionOf, userClub } from './game/league';
 import { resolveEvent } from './game/events';
 import { ACHIEVEMENTS, newlyUnlocked } from './game/progression';
@@ -21,6 +22,8 @@ import { Matchday } from './ui/Matchday';
 import { EventModal, OutcomeModal } from './ui/EventModal';
 import { SeasonEnd } from './ui/SeasonEnd';
 import { GameOver } from './ui/GameOver';
+import { Unemployed } from './ui/Unemployed';
+import { ClubPage } from './ui/ClubPage';
 import { Recovery } from './ui/Recovery';
 import { Modal, Icon } from './ui/kit';
 import { QuickSimSummary } from './ui/QuickSimSummary';
@@ -240,12 +243,17 @@ export default function App() {
 
   let base;
   if (career.phase === 'fired') base = <GameOver career={career} meta={meta} onNew={abandon} />;
-  else if (career.phase === 'season_end') base = <SeasonEnd career={career} onNext={(ids) => { update((c) => startNextSeason(c, ids)); setScreen('inicio'); notify('¡Arranca la nueva temporada!', 'pos'); }} />;
+  else if (career.phase === 'unemployed') {
+    base = <Unemployed career={career} onAccept={(id) => { update((c) => acceptJob(c, id)); setScreen('inicio'); notify('Nuevo banquillo. ¡A trabajar!', 'pos'); }} onRetire={() => update(retire)} />;
+  } else if (career.phase === 'season_end') {
+    base = <SeasonEnd career={career} onNext={(ids, clubId) => { update((c) => startNextSeason(c, ids, clubId)); setScreen('inicio'); notify(clubId ? 'Nuevo banquillo. ¡Arranca la temporada!' : '¡Arranca la nueva temporada!', 'pos'); }} />;
+  }
   else {
     const page = {
       inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} />,
       plantilla: <Squad career={career} act={act} go={setScreen} />,
       tacticas: <Tactics career={career} mutate={mutate} />,
+      club: <ClubPage career={career} act={act} />,
       fichajes: <Transfers career={career} act={act} />,
       liga: <League career={career} />,
       noticias: <News career={career} ai={ai} />,

@@ -5,12 +5,13 @@ import { nextFixture, positionLabel, totalMatchdays, userClub } from '../game/le
 import { fmtMoney } from '../game/common';
 import { Crest, Icon, PressSeal, seasonLabel, type AiState } from './kit';
 
-export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'fichajes' | 'liga' | 'noticias' | 'logros';
+export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
 
 const NAV: { id: Screen; label: string; icon: string }[] = [
   { id: 'inicio', label: 'Inicio', icon: 'home' },
   { id: 'plantilla', label: 'Plantilla', icon: 'squad' },
   { id: 'tacticas', label: 'Tácticas', icon: 'tactics' },
+  { id: 'club', label: 'Club', icon: 'shield' },
   { id: 'fichajes', label: 'Fichajes', icon: 'transfers' },
   { id: 'liga', label: 'Liga', icon: 'table' },
   { id: 'noticias', label: 'Noticias', icon: 'news' },
@@ -18,7 +19,7 @@ const NAV: { id: Screen; label: string; icon: string }[] = [
 ];
 
 const TITLES: Record<Screen, string> = {
-  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', fichajes: 'Mercado de fichajes',
+  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', club: 'El club', fichajes: 'Mercado de fichajes',
   liga: 'Competiciones', noticias: 'Sala de prensa', logros: 'Logros y legado',
 };
 

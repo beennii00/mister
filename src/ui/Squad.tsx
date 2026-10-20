@@ -5,6 +5,7 @@ import { userClub } from '../game/league';
 import { fmtMoney, squadRoles, teamMorale } from '../game/common';
 import { quickSalePrice, quickSell, renewContract, renewalTerms, sellBlocker } from '../game/transfers';
 import { playerBond, renewBlocker, stanceOf } from '../game/promises';
+import { potentialRange } from '../game/club';
 import { BondNote } from './Palabra';
 import { Cromo } from './art';
 import type { Act } from '../App';
@@ -139,6 +140,12 @@ export function Squad({ career, act, go }: { career: Career; act: Act; go: (s: S
   );
 }
 
+/** De los tuyos sabes el techo exacto; de los jóvenes ajenos, un rango (más fino con la residencia de cantera). */
+export function potText(c: Career, p: Pick<Player, 'id' | 'age' | 'pot' | 'ovr'>) {
+  const [lo, hi] = potentialRange(c, p);
+  return lo === hi ? String(lo) : `${lo}-${hi}`;
+}
+
 export function PlayerSheet({ career, p, role, onClose, act }: { career: Career; p: Player; role?: string; onClose: () => void; act?: Act }) {
   const [confirmSell, setConfirmSell] = useState(false);
   const own = userClub(career).squad.some((x) => x.id === p.id);
@@ -163,7 +170,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           </div>
           <div className="ps-ovr">
             <Ovr value={p.ovr} size="lg" />
-            <span>POT {p.pot}</span>
+            <span>POT {own ? p.pot : potText(career, p)}</span>
           </div>
         </div>
         <div className="ps-pers">

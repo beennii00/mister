@@ -5,6 +5,7 @@ import { club as clubOf, fixtureLabel, nextFixture, positionLabel, positionOf, t
 import { APPROACHES, FIT_ORDER, FORMATIONS, MATCHUP, autoLineup, effRating, lineupPlayers, positionFit } from '../game/team';
 import { benchFor } from '../game/sim';
 import { matchFatigue, userSide } from '../game/career';
+import { stadiumLevel } from '../game/club';
 import { Compare, idxFor } from './Dashboard';
 import { AiBadge, Crest, FitTag, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
 import { Pitch, PlayerFace, Shirt, Stadium, ballAt, shapeOnPitch, type Side } from './art';
@@ -109,7 +110,7 @@ function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; on
 
   return (
     <div className="md-wrap">
-      <Stadium club={H} className="md-stadium" />
+      <Stadium club={H} level={stadiumLevel(career, H.id)} className="md-stadium" />
       <div className="md-top">
         <span className="kicker">Previa · {fixtureLabel(career, fx)}</span>
         <button className="icon-btn" onClick={onClose} aria-label="Volver"><Icon name="close" /></button>

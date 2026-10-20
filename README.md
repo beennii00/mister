@@ -52,10 +52,17 @@ Cache hits and requests already in flight don't spend model budget. Token usage 
 
 ## Competitions
 
-- **Two divisions.** The Liga Meridional has a Primera and a Segunda of ten clubs each, played on the same 18 matchdays. The bottom two of Primera go down and the top two of Segunda go up, keeping their squads. Being relegated is no longer an automatic sacking: the board keeps you if its confidence stays above the sacking threshold. Atlético Salinas starts in Segunda with a promotion target («Operación Ascenso»).
-- **Copa Meridional.** All twenty clubs, single-leg ties: a preliminary round for the eight weakest, then round of 16, quarters, semis and a neutral-venue final. Draws go to penalties.
+- **Three divisions («Del barro a la gloria»).** Primera Meridional (squads around 70-78), Segunda de Plata (63-69) and Tercera Regional (55-62, budgets of 0.8-2.5 M€), ten clubs each, all on the same 18 matchdays. Two go up and two go down at each frontier, keeping their squads. The divisions the user is not in are simulated with a light, deterministic model. Finishing in the bottom two of Tercera means an immediate sacking.
+- **Copa Meridional.** All thirty clubs, single-leg ties: a round of 32 (the two strongest get a bye), then round of 16, quarters, semis and a neutral-venue final. Draws go to penalties.
 - **Copa Continental.** Finishing in Primera's top four (or starting with Real Montalbán) earns a place against seven foreign clubs (76-84 average): quarters, semis and final.
 - Cup ties are played midweek, before the league matchday with the same number, with the same preview, halftime and final screens. The league matchday only advances with the league match. Rounds the user is not in are simulated on their matchday. Each round won pays a prize; winning a cup moves the board and the fans.
+
+## Career
+
+- **Start.** Three random job offers from the chosen division: Tercera (recommended), Segunda or Primera. «Buscar otras 3 ofertas» draws again; the daily challenge keeps its offers fixed by seed.
+- **Job market.** Getting sacked only ends the career when your word is below 25 or you finish bottom of Tercera without prestige. Otherwise the «En el paro» screen offers two clubs in trouble; turning both down ends the career. A great season can bring a merit offer from a bigger club at season end. Changing club keeps your word and your history; promises, cash, board, fans and stadium become the new club's.
+- **El club.** «El pulso del club» shows the president (mood and board trait), the captain (dressing-room mood and leader) and the stands (atmosphere and idol). Selling or benching the idol costs double with the fans; his goals and his renewal win them back. One office action every six matchdays: a captains' meeting, a club day or asking the board for room.
+- **Stadium and training ground.** Three stadium levels (municipal, professional, coliseum) with their own pixel art. One project at a time, each taking several matchdays: stand expansion, a singing section (more home advantage, less VIP gate), boxes (fixed income, harsher fans after home defeats), a youth residence (better intake and a narrower potential range in the market) and a performance centre (less fatigue, fewer minor injuries).
 
 ## Saves
 
@@ -64,6 +71,7 @@ Cache hits and requests already in flight don't spend model budget. Token usage 
 - A revision counter stops a stale tab from overwriting newer progress. The stale tab stops saving and offers to load the latest version.
 - A match paused at halftime is part of the save: reloading the page returns to the halftime decision, never to a new kickoff.
 - Schema v5 (two divisions and cups): a v4 save gets a Segunda built from the clubs outside the league, with plausible results for the matchdays already played; cup draws start the following season.
+- Schema v6 (three divisions and job market): a v5 save gets a Tercera with plausible results for the matchdays already played, and its stadium level, idol and office cooldown are set deterministically.
 - Starting a new career asks for confirmation and keeps a backup that the start screen can restore. Saves can be exported and imported as JSON.
 
 ## Architecture
@@ -78,6 +86,8 @@ src/game/      pure TypeScript engine, no UI
   career.ts      career creation, kickoff/resume of the user's match, quick sim, matchday consequences
   season.ts      end of season, development, contracts, AI transfer windows, objectives, youth intake
   transfers.ts   market generation, buy/haggle/sell, incoming offers, renewals
+  jobs.ts        sackings, emergency and merit offers, changing club
+  club.ts        idol, office actions, stadium levels and projects
   events.ts      25 decision events (dressing room, board and money, press and referees, cups); choices are re-validated live and change real state
   progression.ts season challenges, achievements, legacy perks
   narrative.ts   local contextual narrator (fallback)

@@ -94,8 +94,6 @@ export const CLUBS: ClubProfile[] = [
   { id: 'riosur', blurb: 'El embarcadero de Riosur ve pasar a sus promesas camino de Segunda.', division: 3, name: 'CD Riosur', short: 'CDR', city: 'Riosur', stadium: 'El Embarcadero', founded: 1945, colors: ['#c62828', '#263238'], pattern: 'hoops', base: 57, formation: '4-2-3-1' },
 ];
 
-export const PLAYABLE = CLUBS.filter((c) => c.playable);
-
 /** Planteamiento habitual de cada club cuando lo dirige la IA (se muestra en la previa). */
 export const STYLE: Record<string, Approach> = {
   albaran: 'ofensivo', valdeluz: 'equilibrado', brenia: 'contragolpe', olmedo: 'equilibrado', oriana: 'ofensivo',
@@ -106,11 +104,6 @@ export const STYLE: Record<string, Approach> = {
 };
 /** Rasgos de estadio: ventaja de local distinta de la normal (1.1). */
 export const HOME_ADV: Record<string, number> = { sierranegra: 1.2, montalban: 1.13 };
-export const CLUB_TRAIT: Record<string, string> = {
-  sierranegra: 'La Cumbre: frío, altura y una grada encima del césped. En casa, el Sierra Negra crea más ocasiones que nadie.',
-  montalban: 'El Alcázar: 60.000 gargantas empujan al equipo y aprietan al rival.',
-  puertoclaro: 'La Dársena: la cantera del puerto produce mejores promesas cada verano.',
-};
 export const INITIAL_LEAGUE = ['montalban', 'puertoclaro', 'sierranegra', 'albaran', 'valdeluz', 'brenia', 'olmedo', 'oriana', 'fuenteroja', 'calatrava'];
 export const SECOND_DIVISION = CLUBS.filter((c) => c.division === 2).map((c) => c.id);
 export const THIRD_DIVISION = CLUBS.filter((c) => c.division === 3).map((c) => c.id);

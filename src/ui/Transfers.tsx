@@ -5,7 +5,7 @@ import { userClub } from '../game/league';
 import { fmtMoney, wageBill } from '../game/common';
 import { HAGGLE_DISCOUNT, MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
 import type { Act } from '../App';
-import { PlayerSheet } from './Squad';
+import { PlayerSheet, potText } from './Squad';
 import { Negotiation } from './Negotiation';
 import { Nat, Ovr, Tag } from './kit';
 import { PlayerFace, identityFor } from './art';
@@ -63,7 +63,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                     <span className="mcard-face"><PlayerFace p={m} club={seller} size={52} /></span>
                     <div className="mcard-id">
                       <b>{m.name}</b>
-                      <span><Nat code={m.nat} /> {m.pos} · {m.age} años · pot {m.pot}</span>
+                      <span><Nat code={m.nat} /> {m.pos} · {m.age} años · pot {potText(career, m)}</span>
                       <span className="mcard-from">{m.fromClub}</span>
                     </div>
                     <Ovr value={m.ovr} />

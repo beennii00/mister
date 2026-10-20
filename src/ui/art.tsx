@@ -167,7 +167,9 @@ export function lookFor(seed: string, o: { age?: number; role?: NpcRole } = {}):
   return { skin, hair, hairColor, beard, glasses: glassRoll < glassChance };
 }
 
-export function portraitGrid(seed: string, o: { kit?: Kit; role?: NpcRole; age?: number } = {}): Grid {
+export type Mood = 'pos' | 'neg';
+
+export function portraitGrid(seed: string, o: { kit?: Kit; role?: NpcRole; age?: number; mood?: Mood } = {}): Grid {
   const look = lookFor(seed, o);
   const [skin, skinShade] = SKINS[look.skin];
   const kit = o.kit ?? { primary: '#3d4a42', secondary: '#e9e4d6', pattern: 'plain' as CrestPattern };
@@ -182,6 +184,12 @@ export function portraitGrid(seed: string, o: { kit?: Kit; role?: NpcRole; age?:
   if (look.hair === 'cresta') paint(g, [[2, 5, 6], [2, 9, 10]], shade(look.hairColor, 0.35));
   paint(g, BEARD[look.beard], look.beard === 'sombra' ? shade(skinShade, -0.12) : shade(look.hairColor, -0.1));
   if (look.glasses) paint(g, [[5, 5, 6], [5, 9, 10], [6, 5, 5], [6, 7, 8], [6, 10, 10]], '#3a3229'); // montura, no antifaz
+  // Gesto: comisuras arriba (contento) o abajo (serio)
+  if (o.mood) {
+    const lip = colors.M;
+    g[9][6] = lip; g[9][9] = lip;
+    if (o.mood === 'pos') { g[8][5] = lip; g[8][10] = lip; } else { g[10][5] = lip; g[10][10] = lip; }
+  }
 
   const body = (x: number, y: number) => FACE[y][x] === 'J';
   if (!outfit) kitPattern(g, kit.pattern, kit.secondary, [12, 15], body);
@@ -194,10 +202,10 @@ export function portraitGrid(seed: string, o: { kit?: Kit; role?: NpcRole; age?:
   return outline(g);
 }
 
-export const Portrait = memo(function Portrait({ seed, size = 64, kit, role, age, label, className }: {
-  seed: string; size?: number; kit?: Kit; role?: NpcRole; age?: number; label?: string; className?: string;
+export const Portrait = memo(function Portrait({ seed, size = 64, kit, role, age, mood, label, className }: {
+  seed: string; size?: number; kit?: Kit; role?: NpcRole; age?: number; mood?: Mood; label?: string; className?: string;
 }) {
-  return <PixelArt grid={portraitGrid(seed, { kit, role, age })} width={size} label={label} className={className} />;
+  return <PixelArt grid={portraitGrid(seed, { kit, role, age, mood })} width={size} label={label} className={className} />;
 });
 
 export const kitOf = (c: Pick<ClubIdentity, 'colors' | 'pattern'>): Kit => ({ primary: c.colors[0], secondary: c.colors[1], pattern: c.pattern });
@@ -362,18 +370,28 @@ export const Shirt = memo(function Shirt({ club, size = 32, className }: { club:
 });
 
 // ——— Estadio (cabeceras): grada nocturna con focos y público en colores del club ———
-export const Stadium = memo(function Stadium({ club, className }: { club: Pick<ClubIdentity, 'id' | 'colors'>; className?: string }) {
+// Nivel 1: municipal de una altura, valla y dos focos modestos. Nivel 2: tribuna cubierta.
+// Nivel 3: coliseo de doble anfiteatro iluminado, noche europea.
+export const Stadium = memo(function Stadium({ club, level = 2, className }: { club: Pick<ClubIdentity, 'id' | 'colors'>; level?: 1 | 2 | 3; className?: string }) {
   const W = 200, H = 22;
   const rng = makeRng(hashSeed(`${club.id}:grada`));
   const g = blank(W, H);
+  const fan = () => (rng.chance(0.5) ? club.colors[0] : rng.chance(0.6) ? club.colors[1] : '#cfc7b4');
+  const density = { 1: 0.32, 2: 0.62, 3: 0.82 }[level];
   for (let x = 0; x < W; x++) {
-    const roof = 4 + Math.round(Math.sin(x / 9) * 1.2);
-    for (let y = roof; y < H; y++) g[y][x] = y === roof ? '#2a3a31' : y > 17 ? '#1f5a37' : '#18231d';
-    for (let y = roof + 2; y < 17; y += 2) if (rng.chance(0.62)) g[y][x] = rng.chance(0.5) ? club.colors[0] : rng.chance(0.6) ? club.colors[1] : '#cfc7b4';
+    const roof = level === 1 ? 11 + Math.round(Math.sin(x / 13)) : level === 2 ? 4 + Math.round(Math.sin(x / 9) * 1.2) : 1 + Math.round(Math.sin(x / 11));
+    for (let y = roof; y < H; y++) g[y][x] = y === roof ? (level === 1 ? '#3b463f' : '#2a3a31') : y > 17 ? '#1f5a37' : '#18231d';
+    for (let y = roof + 2; y < 17; y += 2) if (rng.chance(density)) g[y][x] = fan();
+    if (level === 3 && x % 4 !== 3) g[9][x] = '#fff4c2'; // anillo iluminado entre los dos anfiteatros
+    if (level === 1 && x % 3 !== 2) g[17][x] = '#7a7466'; // valla del municipal
   }
-  for (const fx of [10, 62, 137, 189]) { // torres de focos
-    for (let y = 0; y < 8; y++) g[y][fx] = '#3b463f';
-    for (const [dx, dy] of [[-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) g[dy][fx + dx] = '#fff4c2';
+  const towers = level === 1 ? [30, 170] : level === 2 ? [10, 62, 137, 189] : [6, 40, 78, 122, 160, 194];
+  const height = level === 1 ? 11 : 8;
+  for (const fx of towers) { // torres de focos
+    const top = level === 1 ? 5 : 0;
+    for (let y = top; y < top + height; y++) g[y][fx] = '#3b463f';
+    const lamp = level === 1 ? '#d9cf9c' : '#fff4c2';
+    for (const [dx, dy] of [[-1, 0], [0, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) g[top + dy][fx + dx] = lamp;
   }
   return <PixelArt grid={g} width={W * 3} className={`stadium ${className ?? ''}`} />;
 });

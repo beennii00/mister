@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type { Career, Player, SeasonSummary } from '../game/types';
-import { DIVISION_NAME, LEAGUE_NAME } from '../game/data';
-import { club as clubOf, objectiveLabel, table, userClub } from '../game/league';
+import type { Career, Division, Player, SeasonSummary } from '../game/types';
+import { DIFFICULTY, DIVISION_NAME, LEAGUE_NAME, clubFinances } from '../game/data';
+import { club as clubOf, objectiveLabel, table, userClub, zoneOf } from '../game/league';
 import { fmtMoney } from '../game/common';
 import { YOUTH_PER_SEASON, expiringPlayers, retireChance } from '../game/season';
 import { renewalTerms } from '../game/transfers';
@@ -9,12 +9,24 @@ import { renewBlocker, stanceOf } from '../game/promises';
 import { AiBadge, Crest, Icon, Meter, Ovr, seasonLabel } from './kit';
 import { Cromo, PlayerFace } from './art';
 import { ShareButton, palabraBalance, seasonShareText } from './Share';
+import { ClubDossier } from './Dossier';
+
+/** Quién sube y quién baja desde cada división (los resúmenes antiguos solo traen las de 1ª y 2ª). */
+function moves(s: SeasonSummary, d: Division) {
+  return { up: d === 2 ? s.promoted ?? [] : d === 3 ? s.up3 ?? [] : [], down: d === 1 ? s.relegated : d === 2 ? s.down2 ?? [] : [] };
+}
+/** División del club el curso que viene, ya con ascensos y descensos aplicados. */
+function nextDivision(s: SeasonSummary, id: string, d: Division): Division {
+  const m = moves(s, d);
+  return (m.up.includes(id) ? d - 1 : m.down.includes(id) ? d + 1 : d) as Division;
+}
 
 /** El gran titular del curso, en función de lo que pasó de verdad. */
 function headline(s: SeasonSummary, clubId: string): string {
-  if (s.division === 2 && s.position === 1) return '¡Campeones y a Primera!';
-  if (s.division === 2 && s.promoted?.includes(clubId)) return '¡Ascenso a Primera!';
-  if (s.division !== 2 && s.relegated.includes(clubId)) return 'Descenso a Segunda';
+  const d = s.division ?? 1;
+  const { up, down } = moves(s, d);
+  if (up.includes(clubId)) return s.position === 1 ? `¡Campeones y a ${DIVISION_NAME[(d - 1) as Division]}!` : `¡Ascenso a ${DIVISION_NAME[(d - 1) as Division]}!`;
+  if (down.includes(clubId)) return `Descenso a ${DIVISION_NAME[(d + 1) as Division]}`;
   if (s.position === 1) return '¡Campeones!';
   if (s.met && s.target >= 6 && s.position >= s.target - 1) return 'Permanencia heroica';
   if (s.met && s.position < s.target) return 'Por encima de lo exigido';
@@ -22,8 +34,12 @@ function headline(s: SeasonSummary, clubId: string): string {
   return 'Curso suspendido';
 }
 
-export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewIds: string[]) => void }) {
+export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewIds: string[], clubId?: string) => void }) {
   const s = career.pendingSeason!;
+  const div = s.division ?? 1;
+  const mv = moves(s, div);
+  const merit = career.jobOffers.find((o) => o.kind === 'merito');
+  const meritClub = merit && clubOf(career, merit.clubId);
   const me = userClub(career);
   const tbl = table(career);
   const expiring = expiringPlayers(career);
@@ -150,7 +166,7 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
                 const cl = clubOf(career, r.clubId);
                 return (
                   <tr key={r.clubId} className={r.clubId === me.id ? 'me' : ''}>
-                    <td className={`pos-cell zone-${i === 0 ? 'champ' : i < 4 ? 'eu' : i >= tbl.length - 2 ? 'rel' : 'mid'}`}>{i + 1}</td>
+                    <td className={`pos-cell zone-${zoneOf(div, i + 1, tbl.length)}`}>{i + 1}</td>
                     <td className="club-cell"><Crest club={cl} size={16} /><span>{cl.name}</span></td>
                     <td className="num"><b>{r.pts}</b></td>
                   </tr>
@@ -158,9 +174,24 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
               })}
             </tbody>
           </table>
-          <p className="muted small">Descienden: {s.relegated.map((id) => clubOf(career, id).name).join(' y ')}.</p>
+          <p className="muted small">
+            {mv.up.length > 0 && <>Suben: {mv.up.map((id) => clubOf(career, id).name).join(' y ')}. </>}
+            {mv.down.length > 0 && <>Descienden: {mv.down.map((id) => clubOf(career, id).name).join(' y ')}.</>}
+          </p>
         </section>
       </div>
+
+      {merit && meritClub && (
+        <section className="ed-merit" aria-labelledby="ed-merito">
+          <h3 id="ed-merito" className="pt-col-head">Una oferta sobre la mesa</h3>
+          <p className="muted small">Tu temporada no ha pasado desapercibida. Si aceptas, el {me.name} renueva sin ti y empiezas el curso en otro banquillo.</p>
+          <div className="dossiers dossiers-1">
+            <ClubDossier id={merit.clubId} division={nextDivision(s, merit.clubId, meritClub.division)} level={meritClub.base} target={merit.target}
+              budget={clubFinances(merit.clubId).budget * DIFFICULTY[career.difficulty].budget}
+              pickLabel="Aceptar y empezar allí" onPick={() => onNext([], merit.clubId)} />
+          </div>
+        </section>
+      )}
 
       <section className="ed-contracts" aria-labelledby="ed-contratos">
         <h3 id="ed-contratos" className="pt-col-head">Contratos que terminan</h3>

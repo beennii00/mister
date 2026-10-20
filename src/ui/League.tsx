@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import type { Career, Cup, Division } from '../game/types';
 import { DIVISION_NAME } from '../game/data';
-import { club as clubOf, divisionClubs, table, topScorers, totalMatchdays, userDivision, zoneOf } from '../game/league';
+import { DIVISIONS, club as clubOf, divisionClubs, table, topScorers, totalMatchdays, userDivision, zoneOf } from '../game/league';
 import { Crest, FormChips, Icon } from './kit';
 
-type Tab = 'd1' | 'd2' | 'jornadas' | 'goleadores' | 'copa' | 'europa';
+type Tab = 'd1' | 'd2' | 'd3' | 'jornadas' | 'goleadores' | 'copa' | 'europa';
 
 export function League({ career }: { career: Career }) {
-  const [tab, setTab] = useState<Tab>(userDivision(career) === 1 ? 'd1' : 'd2');
+  const [tab, setTab] = useState<Tab>(`d${userDivision(career)}`);
   const [md, setMd] = useState(Math.max(1, Math.min(career.md - 1, totalMatchdays(career))) || 1);
   const cups = new Map(career.cups.map((x) => [x.id, x]));
   const tabs: [Tab, string][] = [
-    ['d1', '1ª División'], ['d2', '2ª División'], ['jornadas', 'Jornadas'], ['goleadores', 'Goleadores'],
+    ['d1', '1ª División'], ['d2', '2ª División'], ['d3', '3ª División'], ['jornadas', 'Jornadas'], ['goleadores', 'Goleadores'],
     ...(cups.has('copa') ? [['copa', 'Copa'] as [Tab, string]] : []),
     ...(cups.has('europa') ? [['europa', 'Europa'] as [Tab, string]] : []),
   ];
@@ -25,7 +25,7 @@ export function League({ career }: { career: Career }) {
         ))}
       </div>
 
-      {(tab === 'd1' || tab === 'd2') && <DivisionTable career={career} d={tab === 'd1' ? 1 : 2} />}
+      {(tab === 'd1' || tab === 'd2' || tab === 'd3') && <DivisionTable career={career} d={Number(tab[1]) as Division} />}
 
       {tab === 'jornadas' && (
         <div className="panel">
@@ -34,7 +34,7 @@ export function League({ career }: { career: Career }) {
             <b>Jornada {md}</b>
             <button className="btn btn-ghost btn-sm" disabled={md >= totalMatchdays(career)} onClick={() => setMd(md + 1)} aria-label="Jornada siguiente">›</button>
           </div>
-          {([mine, mine === 1 ? 2 : 1] as Division[]).map((d) => {
+          {[mine, ...DIVISIONS.filter((d) => d !== mine)].map((d) => {
             const ids = new Set(divisionClubs(career, d).map((x) => x.id));
             return (
               <section key={d} className="md-division">
@@ -112,7 +112,8 @@ function DivisionTable({ career, d }: { career: Career; d: Division }) {
       </table>
       <div className="legend">
         <span><i className="zone-champ" /> Campeón</span>
-        {d === 1 ? <><span><i className="zone-eu" /> Copa Continental</span><span><i className="zone-rel" /> Descenso</span></> : <span><i className="zone-up" /> Ascenso</span>}
+        {d === 1 ? <span><i className="zone-eu" /> Copa Continental</span> : <span><i className="zone-up" /> Ascenso</span>}
+        <span><i className="zone-rel" /> {d === 3 ? 'Zona de cese' : 'Descenso'}</span>
       </div>
     </div>
   );

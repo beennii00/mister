@@ -1,6 +1,7 @@
 // Compartir el resumen de una temporada o de una carrera: texto compacto para enviar a los amigos.
 import { useState } from 'react';
 import type { Career, SeasonSummary } from '../game/types';
+import { DIVISION_NAME } from '../game/data';
 import { objectiveLabel, userClub } from '../game/league';
 import { Icon, seasonLabel } from './kit';
 
@@ -21,7 +22,7 @@ export function seasonShareText(c: Career, s: SeasonSummary): string {
   const pb = palabraBalance(c, s.season);
   return [
     `${header(c)} · Temporada ${seasonLabel(s.year)}`,
-    `${me.name}: ${s.position}º en ${s.division === 2 ? 'Segunda' : 'Primera'} (objetivo ${objectiveLabel(s.target, s.division ?? 1).toLowerCase()} ${s.met ? '✔' : '✘'})`,
+    `${me.name}: ${s.position}º en ${DIVISION_NAME[s.division ?? 1]} (objetivo ${objectiveLabel(s.target, s.division ?? 1).toLowerCase()} ${s.met ? '✔' : '✘'})`,
     ...(s.cupRuns ?? []).map((run) => `${run.name}: ${run.reached}`),
     `${s.w}V ${s.d}E ${s.l}D · ${s.points} pts · goles ${s.gf}-${s.ga}`,
     [s.topScorer && `Pichichi: ${s.topScorer.name} (${s.topScorer.goals})`, s.bestPlayer && `MVP: ${s.bestPlayer.name} (${s.bestPlayer.avg.toFixed(2)})`].filter(Boolean).join(' · '),
