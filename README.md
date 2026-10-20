@@ -79,13 +79,13 @@ Cache hits and requests already in flight don't spend model budget. Token usage 
 ```
 src/game/      pure TypeScript engine, no UI
   types.ts       domain model (Player, Club, Fixture, MatchResult, LiveMatch, Career, GameEvent…)
-  sim.ts         minute-by-minute match engine, resumable at halftime (approach matchups, late fade, subs, team talks)
+  sim.ts         minute-by-minute match engine, resumable at halftime (approach matchups, late fade, subs, position swaps, team talks)
   team.ts        formations, approaches and matchups, positional penalties, team strength, auto-lineup
   league.ts      fixtures per division, tables (always derived from results), next match (cup tie or league), objectives per division
   cups.ts        cup brackets: draws, rounds, penalties, prizes and the user's run
   career.ts      career creation, kickoff/resume of the user's match, quick sim, matchday consequences
   season.ts      end of season, development, contracts, AI transfer windows, objectives, youth intake
-  transfers.ts   market generation, buy/haggle/sell, incoming offers, renewals
+  transfers.ts   market generation, buy/haggle/sell, incoming offers and counteroffers, renewals
   jobs.ts        sackings, emergency and merit offers, changing club
   club.ts        idol, office actions, stadium levels and projects
   events.ts      25 decision events (dressing room, board and money, press and referees, cups); choices are re-validated live and change real state

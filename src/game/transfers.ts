@@ -182,6 +182,46 @@ export function rejectOffer(career: Career, offerId: string): TxResult {
   });
 }
 
+/** Contraofertas a quien pregunta por un jugador tuyo: pedir un poco más o apretar fuerte. */
+export const COUNTER = { modesta: 0.12, ambiciosa: 0.3 } as const;
+export type CounterKind = keyof typeof COUNTER;
+export const counterAmount = (o: Pick<Offer, 'amount'>, kind: CounterKind) => roundMoney(o.amount * (1 + COUNTER[kind]));
+
+/** Probabilidad de que el comprador acepte: menos margen si ya paga por encima del valor; más ganas si el jugador es joven. */
+export function counterChance(c: Career, o: Offer, kind: CounterKind): number {
+  const p = userClub(c).squad.find((x) => x.id === o.playerId);
+  if (!p || o.hardened) return 0;
+  const over = Math.max(0, o.amount / playerValue(p) - 1);
+  return clamp((kind === 'modesta' ? 0.65 : 0.35) - over * 0.6 + (p.age <= 23 ? 0.1 : 0), 0.1, 0.85);
+}
+
+/**
+ * Contraoferta: si el comprador acepta, la venta se cierra a la nueva cifra. Si no, tras pedir poco se planta
+ * (mantiene su oferta y no negocia más); tras pedir mucho se levanta de la mesa y la retira.
+ */
+export function counterOffer(career: Career, offerId: string, kind: CounterKind): TxResult {
+  return withRng(career, (c, rng) => {
+    const o = c.offers.find((x) => x.id === offerId);
+    if (!o) return { ok: false, msg: 'La oferta ya no existe.' };
+    if (o.hardened) return { ok: false, msg: `El ${o.fromClub} ya no mejora su oferta.` };
+    const blocker = sellBlocker(c, o.playerId);
+    if (blocker) return { ok: false, msg: blocker };
+    const p = userClub(c).squad.find((x) => x.id === o.playerId)!;
+    if (rng.chance(counterChance(c, o, kind))) {
+      const amount = counterAmount(o, kind);
+      executeSale(c, p, amount, o.fromClub, rng);
+      return { ok: true, msg: `El ${o.fromClub} acepta: ${p.name} se marcha por ${fmtMoney(amount)}.` };
+    }
+    if (kind === 'ambiciosa') {
+      c.offers = c.offers.filter((x) => x.id !== o.id);
+      moraleOne(p, p.personality === 'ambicioso' ? -10 : -2);
+      return { ok: false, keep: true, msg: `El ${o.fromClub} se levanta de la mesa y retira su oferta por ${p.name}.` };
+    }
+    o.hardened = true;
+    return { ok: false, keep: true, msg: `El ${o.fromClub} no sube: mantiene ${fmtMoney(o.amount)} y no negociará más.` };
+  });
+}
+
 /** Condiciones de renovación. Quien recela de tu palabra pide un 25% más; quien confía, un 10% menos. */
 export function renewalTerms(p: Player, stance: 'recela' | 'confia' | null = null) {
   const mult = (p.personality === 'ambicioso' ? 1.3 : p.personality === 'leal' ? 1.05 : 1.15) + (stance === 'recela' ? 0.25 : stance === 'confia' ? -0.1 : 0);

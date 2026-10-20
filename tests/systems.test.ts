@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { createCareer, playMatchday } from '../src/game/career';
 import { EVENT_IDS, eventEligible, forceEvent, resolveEvent } from '../src/game/events';
 import { expiringPlayers, startNextSeason } from '../src/game/season';
-import { MAX_SQUAD, acceptOffer, buyPlayer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
+import { MAX_SQUAD, acceptOffer, buyPlayer, counterAmount, counterChance, counterOffer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
 import { makePlayer, roundMoney } from '../src/game/data';
 import { divisionClubs, totalMatchdays, userClub } from '../src/game/league';
 import { makeRng } from '../src/game/rng';
@@ -44,6 +44,45 @@ describe('transacciones', () => {
     const r = rejectOffer(c, offer.id);
     expect(userClub(r.career).squad.find((x) => x.id === p.id)!.morale).toBe(60);
     expect(r.career.offers).toHaveLength(0);
+  });
+
+  test('negociar una oferta recibida: se vende más caro, el comprador se planta o la retira', () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed < 60 && seen.size < 3; seed++) {
+      const c = fresh('puertoclaro', seed);
+      const p = userClub(c).squad.find((x) => x.pos === 'DC')!;
+      const offer = maybeIncomingOffer(c, makeRng(seed), true, p.id, 1)!;
+      for (const kind of ['modesta', 'ambiciosa'] as const) {
+        const r = counterOffer(c, offer.id, kind);
+        const still = r.career.offers.find((o) => o.id === offer.id);
+        if (r.ok) {
+          expect(r.career.balance).toBe(c.balance + counterAmount(offer, kind));
+          expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(false);
+          seen.add('venta');
+        } else if (kind === 'modesta') {
+          // Se planta: mantiene su cifra, no admite otra contraoferta y aún se puede aceptar
+          expect(still).toMatchObject({ amount: offer.amount, hardened: true });
+          expect(counterChance(r.career, still!, 'ambiciosa')).toBe(0);
+          expect(counterOffer(r.career, offer.id, 'ambiciosa').ok).toBe(false);
+          expect(acceptOffer(r.career, offer.id).ok).toBe(true);
+          seen.add('firme');
+        } else {
+          expect(still).toBeUndefined();
+          expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(true);
+          seen.add('retirada');
+        }
+      }
+    }
+    expect([...seen].sort()).toEqual(['firme', 'retirada', 'venta']);
+  });
+
+  test('quien ya paga de más deja menos margen para apretar', () => {
+    const c = fresh();
+    const p = userClub(c).squad.find((x) => x.age > 23)!;
+    const fair = maybeIncomingOffer(c, makeRng(3), true, p.id, 1)!;
+    const generous = { ...fair, amount: fair.amount * 1.4 };
+    expect(counterChance(c, generous, 'modesta')).toBeLessThan(counterChance(c, fair, 'modesta'));
+    expect(counterChance(c, fair, 'ambiciosa')).toBeLessThan(counterChance(c, fair, 'modesta'));
   });
 
   test('renovar solo con 2 o menos años y con las condiciones anunciadas', () => {

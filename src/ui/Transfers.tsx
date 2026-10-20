@@ -6,7 +6,7 @@ import { fmtMoney, wageBill } from '../game/common';
 import { HAGGLE_DISCOUNT, MAX_SQUAD, acceptOffer, quickSalePrice, quickSell, rejectOffer, sellBlocker, type TxResult } from '../game/transfers';
 import type { Act } from '../App';
 import { PlayerSheet, potText } from './Squad';
-import { Negotiation } from './Negotiation';
+import { Negotiation, SaleNegotiation } from './Negotiation';
 import { Nat, Ovr, Tag } from './kit';
 import { PlayerFace, identityFor } from './art';
 
@@ -17,6 +17,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
   const [filter, setFilter] = useState<Position | 'ALL'>('ALL');
   const [confirm, setConfirm] = useState<string | null>(null);
   const [deal, setDeal] = useState<string | null>(null); // mesa de negociación abierta
+  const [sale, setSale] = useState<string | null>(null); // mesa de venta de una oferta recibida
   const [view, setView] = useState<string | null>(null);
   const club = userClub(career);
   const market = career.market.filter((m) => filter === 'ALL' || m.pos === filter).sort((a, b) => b.ovr - a.ovr);
@@ -107,10 +108,12 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                   <b>{fmtMoney(o.amount)}</b>
                   <Tag tone={o.amount >= value ? 'pos' : 'neg'}>{o.amount >= value ? `+${Math.round((o.amount / value - 1) * 100)}% sobre su valor` : `${Math.round((o.amount / value - 1) * 100)}% bajo su valor`}</Tag>
                   <span className="muted small">Expira tras la jornada {o.expiresMd - 1}</span>
+                  {o.hardened && <Tag tone="neg">No negocia más</Tag>}
                   {vow && <Tag tone="neg">{vow.kind === 'no_sell' ? 'Prometiste no venderlo' : 'Le prometiste minutos'}</Tag>}
                 </div>
                 <div className="offer-actions">
                   <button className="btn btn-ghost" onClick={() => run((c) => rejectOffer(c, o.id))}>Rechazar</button>
+                  <button className="btn btn-ghost" disabled={!!blocker || o.hardened} title={blocker ?? (o.hardened ? 'Ya no mejora su oferta' : 'Pedir más dinero')} onClick={() => setSale(o.id)}>Negociar</button>
                   <button className="btn btn-primary" disabled={!!blocker} title={blocker ?? ''} onClick={() => run((c) => acceptOffer(c, o.id))}>{vow ? 'Aceptar y romper la promesa' : 'Aceptar'}</button>
                 </div>
               </article>
@@ -164,6 +167,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
         </div>
       )}
       {deal && <Negotiation career={career} playerId={deal} act={act} onClose={() => setDeal(null)} />}
+      {sale && <SaleNegotiation career={career} offerId={sale} act={act} onClose={() => setSale(null)} />}
       {viewed && <PlayerSheet career={career} p={viewed} onClose={() => setView(null)} act={(op) => { const r = run(op); setView(null); return r; }} />}
     </div>
   );

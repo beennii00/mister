@@ -74,6 +74,24 @@ describe('descanso jugable', () => {
     expect(probe[side].subs).toHaveLength(3);
   });
 
+  test('dos titulares se intercambian el puesto en el descanso, y después se puede cambiar a uno', () => {
+    const { career, live } = kickoffMatchday(fresh(18));
+    const side = userSide(career, live);
+    const probe = structuredClone(live);
+    const clubs = matchClubs(career, probe);
+    const S = probe[side];
+    const [a, b] = [S.lineup[1], S.lineup[9]];   // un defensa y un delantero
+    const effA = S.eff[1], effB = S.eff[9];
+    const inn = benchFor(probe, clubs[side], side).find((p) => p.pos !== 'POR')!;
+    const done = applyHalftime(probe, clubs, side, { swaps: [[a, b], [a, 'no-existe']], subs: [{ out: a, in: inn.id }] });
+    expect(done.swaps).toEqual([[a, b]]);
+    expect(S.lineup[1]).toBe(b);
+    expect(S.eff[1]).not.toBe(effB);        // rinde distinto en su nuevo puesto
+    expect(S.lineup[9]).toBe(inn.id);       // el cambio sigue al jugador a su nuevo sitio
+    expect(S.eff[9]).not.toBe(effA);
+    expect(S.subs).toHaveLength(1);         // intercambiar no gasta cambios
+  });
+
   test('la decisión del descanso cambia el partido (muchas semillas)', () => {
     let goalsOff = 0, goalsDef = 0;
     for (let seed = 1; seed <= 40; seed++) {

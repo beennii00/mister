@@ -442,6 +442,66 @@ export function ballAt(events: MatchEvent[], minute: number, seed: string): Spot
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, event: null };
 }
 
+const ease = (u: number) => u * u * (3 - 2 * u);
+const mix = (a: Spot, b: Spot, t: number): Spot => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+/** Ruido suave y determinista en [-0.5, 0.5]: interpola el jitter entre nudos enteros. */
+const smoothNoise = (seed: string, k: string, t: number) => {
+  const i = Math.floor(t), s = ease(t - i);
+  return jitter(seed, `${k}${i}`) * (1 - s) + jitter(seed, `${k}${i + 1}`) * s;
+};
+const actionAt = (events: MatchEvent[], min: number) => [...events].reverse().find((e) => e.min === min && ACTIONS.has(e.type));
+
+/**
+ * Balón en un instante continuo del partido (minutos con decimales): circula sin saltos, va a buscar cada ocasión,
+ * viaja del disparo a su destino y, tras un gol, se saca de centro. Determinista.
+ */
+export function ballFlow(events: MatchEvent[], T: number, seed: string): Spot {
+  const m = Math.floor(T), f = T - m;
+  const h = hashSeed(seed);
+  const wander = (t: number): Spot => ({
+    x: clamp(52.5 + Math.sin(t * 0.21 + (h % 7)) * 24 + smoothNoise(seed, 'x', t / 5) * 30, 8, 97),
+    y: clamp(34 + Math.sin(t * 0.15 + (h % 5)) * 16 + smoothNoise(seed, 'y', t / 5) * 26, 6, 62),
+  });
+  const now = actionAt(events, m);
+  if (now) return mix(shotOrigin(now, seed), eventSpot(now, seed), ease(Math.min(1, f / 0.35)));
+  const before = actionAt(events, m - 1);
+  if (before) return mix(before.type === 'gol' ? { x: 52.5, y: 34 } : eventSpot(before, seed), wander(T), ease(f));
+  const next = events.find((e) => ACTIONS.has(e.type) && e.min > T && e.min - T <= 3);
+  return next ? mix(wander(T), shotOrigin(next, seed), ease(1 - (next.min - T) / 3)) : wander(T);
+}
+
+/** Quién lleva la jugada: el que va a disparar si hay ocasión cerca; si no, hacia dónde corre el balón. */
+export function possessionAt(events: MatchEvent[], T: number, seed: string, prev: Side): Side {
+  const next = events.find((e) => ACTIONS.has(e.type) && e.min >= Math.floor(T) && e.min - T <= 3);
+  if (next) return attackOf(next);
+  const vx = ballFlow(events, T + 0.4, seed).x - ballFlow(events, T, seed).x;
+  return Math.abs(vx) < 1.5 ? prev : vx > 0 ? 'home' : 'away';
+}
+
+/**
+ * Dónde quiere estar cada jugador: su puesto, con el bloque desplazado hacia el balón (adelantado si ataca,
+ * replegado si defiende) y cerrado hacia su banda. El más cercano conduce o presiona; tras un gol, el que marca lo celebra.
+ */
+export function teamTargets(formation: Formation, side: Side, men: number, ball: Spot, attacking: boolean, celebrate?: Spot): Spot[] {
+  const fwd = side === 'home' ? 1 : -1;
+  const shift = (ball.x - 52.5) * 0.35 + (attacking ? 5 : -3) * fwd;
+  const pts = FORMATIONS[formation].slice(0, men).map((s, i): Spot => {
+    const depth = 3 + s.y * 0.56;
+    const x = side === 'home' ? depth : 105 - depth;
+    const y = 4 + (s.x / 100) * 60;
+    if (i === 0) return { x: clamp(x + shift * 0.12, 1, 104), y: clamp(34 + (ball.y - 34) * 0.3, 27, 41) }; // portero
+    return { x: clamp(x + shift, 2, 103), y: clamp(y + (ball.y - y) * 0.2, 3, 65) };
+  });
+  if (celebrate) return pts.map((p, i) => (i === 0 ? p : mix(p, { x: celebrate.x - fwd * (4 + (i % 3) * 2), y: celebrate.y + ((i % 5) - 2) * 2.4 }, 0.75)));
+  const near = pts.map((p, i) => ({ i, d: i === 0 ? Infinity : Math.hypot(p.x - ball.x, p.y - ball.y) })).sort((a, b) => a.d - b.d);
+  if (attacking) pts[near[0].i] = { x: ball.x - fwd * 1.4, y: ball.y + 0.8 };                 // conduce
+  else {
+    pts[near[0].i] = mix(pts[near[0].i], { x: ball.x - fwd * 2.2, y: ball.y }, 0.8);           // presiona
+    if (near[1]) pts[near[1].i] = mix(pts[near[1].i], { x: ball.x - fwd * 4, y: ball.y }, 0.4); // cubre
+  }
+  return pts;
+}
+
 /** Puestos de un once sobre el campo horizontal; el bloque se desplaza con el balón. */
 export function shapeOnPitch(formation: Formation, side: Side, ballX: number, men: number): Spot[] {
   const shift = (ballX - 52.5) * 0.35;

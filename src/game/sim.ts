@@ -221,6 +221,18 @@ export function applyHalftime(live: LiveMatch, clubs: MatchClubs, side: Side, ch
     done.talk = 'calmar';
   }
   const slots = slotsOf(S);
+  // Intercambios de puesto: cada uno conserva lo que ya llevaba encima (charla, lesión) sobre su nuevo rendimiento
+  for (const [a, b] of change.swaps ?? []) {
+    const i = S.lineup.indexOf(a), j = S.lineup.indexOf(b);
+    if (i < 0 || j < 0 || i === j || S.sentOff.includes(a) || S.sentOff.includes(b)) continue;
+    const pa = findPlayer(club, a), pb = findPlayer(club, b);
+    const extraA = S.eff[i] - effFor(pa, slots[i], S.boost, crowd), extraB = S.eff[j] - effFor(pb, slots[j], S.boost, crowd);
+    [S.lineup[i], S.lineup[j]] = [b, a];
+    [S.active[i], S.active[j]] = [S.active[j], S.active[i]];
+    S.eff[i] = effFor(pb, slots[i], S.boost, crowd) + extraB;
+    S.eff[j] = effFor(pa, slots[j], S.boost, crowd) + extraA;
+    (done.swaps ??= []).push([a, b]);
+  }
   for (const sub of change.subs ?? []) {
     if (S.subs.length >= 3) break;
     const i = S.lineup.indexOf(sub.out);

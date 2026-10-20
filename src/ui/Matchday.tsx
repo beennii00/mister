@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { Approach, Career, Club, ClubIdentity, HalftimeChange, LiveMatch, MatchEvent, MatchResult, Player } from '../game/types';
 import { DIVISION_NAME } from '../game/data';
 import { club as clubOf, fixtureLabel, nextFixture, positionLabel, positionOf, table, userClub, userDivision } from '../game/league';
@@ -8,7 +8,7 @@ import { matchFatigue, userSide } from '../game/career';
 import { stadiumLevel } from '../game/club';
 import { Compare, idxFor } from './Dashboard';
 import { AiBadge, Crest, FitTag, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
-import { Pitch, PlayerFace, Shirt, Stadium, ballAt, shapeOnPitch, type Side } from './art';
+import { Pitch, PlayerFace, Shirt, Stadium, ballAt, ballFlow, eventSpot, hashSeed, possessionAt, teamTargets, type Side, type Spot } from './art';
 
 const EV_ICON: Record<string, string> = { gol: 'ball', amarilla: 'card', roja: 'card', lesion: 'cross', parada: 'glove', palo: 'post', descanso: 'whistle', final: 'whistle' };
 
@@ -172,10 +172,10 @@ function Energy({ now, end }: { now: number; end: number }) {
 
 type OnPitch = { id: string; p: Player; i: number };
 
-/** Pizarra del vestuario: el once sobre el encerado, con retrato, dorsal, energía y tarjetas. */
-function ChalkBoard({ formation, club, players, planned, booked, injured, selected, endFit, onPick }: {
+/** Pizarra del vestuario: el once sobre el encerado, con puesto, retrato, dorsal, energía y tarjetas. */
+function ChalkBoard({ formation, club, players, planned, booked, injured, selected, preview, endFit, onPick }: {
   formation: Club['formation']; club: Club; players: OnPitch[]; planned: Map<string, Player>; booked: Set<string>; injured: Set<string>;
-  selected: string; endFit: (p: Player) => number; onPick?: (id: string) => void;
+  selected: string; preview?: Player; endFit: (p: Player) => number; onPick: (id: string) => void;
 }) {
   const slots = FORMATIONS[formation];
   return (
@@ -185,13 +185,18 @@ function ChalkBoard({ formation, club, players, planned, booked, injured, select
         const sub = planned.get(id);
         const shown = sub ?? p;
         const end = endFit(p);
+        const pos = slots[i].pos;
         const tone = sub ? 'in' : injured.has(id) || p.fitness < 65 ? 'red' : p.fitness < 80 ? 'amber' : 'ok';
         const label = sub
-          ? `Entra ${sub.name} por ${p.name}, ${slots[i].pos}`
-          : `${p.name}, ${slots[i].pos}, energía ${p.fitness}%, acabaría en ${end}%${booked.has(id) ? ', amonestado' : ''}${injured.has(id) ? ', lesionado' : ''}`;
+          ? `Entra ${sub.name} por ${p.name}, ${pos}`
+          : preview
+            ? `Que entre ${preview.name} por ${p.name}, ${pos}`
+            : `${p.name}, ${pos}, energía ${p.fitness}%, acabaría en ${end}%${booked.has(id) ? ', amonestado' : ''}${injured.has(id) ? ', lesionado' : ''}`;
         return (
-          <button key={id} type="button" className={`chalk-token ch-${tone} ${selected === id ? 'is-sel' : ''}`} style={{ left: `${slots[i].x}%`, top: `${100 - slots[i].y}%` }}
-            onClick={() => onPick?.(id)} disabled={!onPick || !!sub} aria-pressed={selected === id} aria-label={onPick && !sub ? `Cambiar a ${label}` : label} title={label}>
+          <button key={id} type="button" className={`chalk-token ch-${tone} ${selected === id ? 'is-sel' : ''} ${preview && !sub ? 'is-target' : ''}`}
+            style={{ left: `${slots[i].x}%`, top: `${100 - slots[i].y}%` }}
+            onClick={() => onPick(id)} disabled={!!sub} aria-pressed={selected === id} aria-label={label} title={label}>
+            <span className="ch-pos">{pos}</span>
             <span className="ct-face">
               <PlayerFace p={shown} club={club} size={30} />
               <b className="ct-num">{shown.number}</b>
@@ -200,7 +205,8 @@ function ChalkBoard({ formation, club, players, planned, booked, injured, select
               {sub && <i className="ch-arrow" aria-hidden="true">↑</i>}
             </span>
             <span className="chk-name">{shown.name.split(' ').slice(-1)[0]}</span>
-            {!sub && <Energy now={p.fitness} end={end} />}
+            {/* Con un suplente elegido, cada ficha muestra cómo encajaría él en ese puesto */}
+            {!sub && (preview ? <FitTag pos={preview.pos} slot={pos} compact /> : <Energy now={p.fitness} end={end} />)}
           </button>
         );
       })}
@@ -208,7 +214,13 @@ function ChalkBoard({ formation, club, players, planned, booked, injured, select
   );
 }
 
-/** Decisiones del descanso: planteamiento, charla y hasta tres cambios. Todo afecta a la segunda parte. */
+const TALKS = [
+  ['', 'Sin charla', 'Nada cambia.'],
+  ['exigir', 'Exigir más', '+2 de nivel en la 2ª parte, pero más tarjetas.'],
+  ['calmar', 'Tranquilizar', 'El rival genera un 8% menos y bajan las tarjetas.'],
+] as const;
+
+/** Decisiones del descanso: planteamiento, charla, intercambios de puesto y hasta tres cambios. Todo cabe en una pantalla. */
 function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch; onResume: (c: HalftimeChange) => void }) {
   const side = userSide(career, live);
   const opp = side === 'home' ? 'away' : 'home';
@@ -218,16 +230,26 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
   const [approach, setApproach] = useState<Approach>(S.approach);
   const [talk, setTalk] = useState<'' | 'exigir' | 'calmar'>('');
   const [subs, setSubs] = useState<{ out: string; in: string }[]>([]);
-  const [out, setOut] = useState('');
+  const [swaps, setSwaps] = useState<[string, string][]>([]);
+  const [out, setOut] = useState('');   // titular elegido
+  const [inn, setInn] = useState('');   // suplente elegido
   const slots = FORMATIONS[S.formation].map((x) => x.pos);
   const find = (id: string) => me.squad.find((p) => p.id === id);
   const name = (id: string) => find(id)?.name ?? '?';
-  const onPitch: OnPitch[] = S.lineup.map((id, i) => ({ id, i, p: find(id)! })).filter(({ id, p }) => p && !S.sentOff.includes(id));
+
+  // Once planeado: los intercambios mueven a los titulares de puesto, como hará el motor antes de los cambios
+  const order = [...S.lineup];
+  for (const [a, b] of swaps) {
+    const i = order.indexOf(a), j = order.indexOf(b);
+    if (i >= 0 && j >= 0) [order[i], order[j]] = [b, a];
+  }
+  const onPitch: OnPitch[] = order.map((id, i) => ({ id, i, p: find(id)! })).filter(({ id, p }) => p && !S.sentOff.includes(id));
   const left = 3 - S.subs.length - subs.length;
   const hint = matchupHint(approach, O.approach);
   const oppChanged = O.approach !== O.openingApproach;
+  const subbed = (id: string) => subs.some((s) => s.out === id);
   // Solo los amonestados que seguirán en el campo: ni expulsados ni ya marcados para salir
-  const booked = S.yellows.filter((id) => !S.sentOff.includes(id) && !subs.some((s) => s.out === id));
+  const booked = S.yellows.filter((id) => !S.sentOff.includes(id) && !subbed(id));
   const injured = new Set(S.lineup.filter((_id, i) => !S.active[i]));
 
   // Desgaste: la misma cuenta que aplica el motor al acabar el partido
@@ -239,39 +261,53 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
   const freshNow = avgFit(xiNow), freshPlanned = avgFit(xiPlanned);
 
   // Banquillo: disponibles (sin los ya elegidos) y descartados con su motivo
-  const sel = onPitch.find((x) => x.id === out && !subs.some((s) => s.out === x.id));
+  const sel = onPitch.find((x) => x.id === out && !subbed(x.id));
   const slot = sel ? slots[sel.i] : null;
+  const incoming = inn && left > 0 ? find(inn) : undefined;
   const available = benchFor(live, me, side).filter((p) => !subs.some((s) => s.in === p.id)).sort((a, b) =>
     slot ? FIT_ORDER[positionFit(a.pos, slot).fit] - FIT_ORDER[positionFit(b.pos, slot).fit] || effRating(b, slot) - effRating(a, slot) : b.ovr - a.ovr);
   const onField = new Set(xiNow);
   const subbedOut = new Set(S.subs.map((x) => x.out));
   const discarded = me.squad
     .filter((p) => !onField.has(p.id) && !available.some((x) => x.id === p.id) && !subs.some((s) => s.in === p.id))
-    .map((p) => ({ p, why: S.sentOff.includes(p.id) ? 'Expulsado' : subbedOut.has(p.id) ? 'Ya sustituido' : p.out?.kind === 'lesion' ? 'Lesionado' : p.out ? 'Sancionado' : 'No convocado' }));
+    .map((p) => ({ p, why: S.sentOff.includes(p.id) ? 'expulsado' : subbedOut.has(p.id) ? 'ya sustituido' : p.out?.kind === 'lesion' ? 'lesionado' : p.out ? 'sancionado' : 'no convocado' }));
 
-  const pick = (id: string) => setOut(out === id ? '' : id);
-  const addSub = (inId: string) => {
-    if (!sel || left <= 0) return;
-    setSubs([...subs, { out: sel.id, in: inId }]);
-    setOut('');
+  const clear = () => { setOut(''); setInn(''); };
+  const addSub = (outId: string, inId: string) => {
+    if (left <= 0) return;
+    setSubs([...subs, { out: outId, in: inId }]);
+    clear();
   };
+  // Pizarra: con un suplente elegido entra por ese titular; con otro titular elegido, intercambian el puesto
+  const tapPitch = (id: string) => {
+    if (incoming) return addSub(id, incoming.id);
+    if (sel && sel.id !== id) { setSwaps([...swaps, [sel.id, id]]); return clear(); }
+    setInn('');
+    setOut(out === id ? '' : id);
+  };
+  const tapBench = (id: string) => {
+    if (sel) return addSub(sel.id, id);
+    setOut('');
+    setInn(inn === id ? '' : id);
+  };
+  const posOf = (id: string) => slots[order.indexOf(id)];
 
   return (
     <section className="halftime" aria-labelledby="ht-title">
       <div className="ht-head">
         <h2 id="ht-title">Vestuario · Descanso</h2>
+        <p className="ht-rival">
+          <b>{rival.name}:</b>{' '}
+          {oppChanged ? <>cambia a <b>{APPROACHES[O.approach].label.toLowerCase()}</b>. </> : <>sigue en {APPROACHES[O.approach].label.toLowerCase()}. </>}
+          {O.subs.map((s) => <span key={s.in}>Entra {rival.squad.find((p) => p.id === s.in)?.name} por {rival.squad.find((p) => p.id === s.out)?.name}. </span>)}
+        </p>
         <span className="small">Remates {S.shots}-{O.shots} · posesión {Math.round((side === 'home' ? live.possH : 1 - live.possH) * 100)}%</span>
       </div>
-      <p className="ht-rival">
-        <b>{rival.name}:</b>{' '}
-        {oppChanged ? <>cambia a <b>{APPROACHES[O.approach].label.toLowerCase()}</b>. </> : <>sigue en {APPROACHES[O.approach].label.toLowerCase()}. </>}
-        {O.subs.map((s) => <span key={s.in}>Entra {rival.squad.find((p) => p.id === s.in)?.name} por {rival.squad.find((p) => p.id === s.out)?.name}. </span>)}
-      </p>
 
       <div className="ht-board">
         <div className="ht-chalk">
           <ChalkBoard formation={S.formation} club={me} players={onPitch} planned={new Map(subs.map((s) => [s.out, find(s.in)!]))} booked={new Set(booked)}
-            injured={injured} selected={sel?.id ?? ''} endFit={endFit} onPick={left > 0 ? pick : undefined} />
+            injured={injured} selected={sel?.id ?? ''} preview={incoming} endFit={endFit} onPick={tapPitch} />
           <p className="ht-legend small">
             <span><i className="legend-bar" aria-hidden="true"><i className="en-keep" /><i className="en-loss" /></i> energía · rayado: lo que perderá hasta el 90'</span>
             <span><i className="ch-card-mini" aria-hidden="true" /> amonestado</span>
@@ -281,16 +317,26 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
         <div className="ht-bench" aria-live="polite">
           {sel ? (
             <div className="ht-selected">
-              <PlayerFace p={sel.p} club={me} size={48} />
+              <PlayerFace p={sel.p} club={me} size={40} />
               <div>
-                <span className="label">Sale</span>
+                <span className="label">Sale · {slots[sel.i]}</span>
                 <b>{sel.p.name}</b>
-                <span className="small">{slots[sel.i]} · energía {sel.p.fitness}% → ~{endFit(sel.p)}% al 90'{booked.includes(sel.id) ? ' · amonestado' : ''}{injured.has(sel.id) ? ' · lesionado' : ''}</span>
+                <span className="small">Energía {sel.p.fitness}% → ~{endFit(sel.p)}% al 90'. {left > 0 ? 'Toca un suplente, u otro titular para intercambiar el puesto.' : 'Toca otro titular para intercambiar el puesto.'}</span>
               </div>
-              <button type="button" className="link" onClick={() => setOut('')}>Cancelar</button>
+              <button type="button" className="link" onClick={clear}>Cancelar</button>
+            </div>
+          ) : incoming ? (
+            <div className="ht-selected">
+              <PlayerFace p={incoming} club={me} size={40} />
+              <div>
+                <span className="label">Entra · {incoming.pos}</span>
+                <b>{incoming.name}</b>
+                <span className="small">Toca en la pizarra a quién sustituye: cada ficha muestra cómo encaja en ese puesto.</span>
+              </div>
+              <button type="button" className="link" onClick={clear}>Cancelar</button>
             </div>
           ) : (
-            <p className="ht-prompt">{left > 0 ? 'Toca a un jugador de la pizarra para ver quién puede sustituirle.' : 'Ya no quedan cambios.'}</p>
+            <p className="ht-prompt">{left > 0 ? 'Toca a un titular o a un suplente para hacer un cambio. Dos titulares seguidos se intercambian el puesto.' : 'Ya no quedan cambios; aún puedes intercambiar el puesto de dos titulares.'}</p>
           )}
           <h3 className="label">{slot ? `Banquillo · para ${slot}` : 'Banquillo'}</h3>
           <ul className="bench-list">
@@ -298,87 +344,75 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
             {available.map((p) => {
               const fit = slot ? positionFit(p.pos, slot) : null;
               const mine = slot ? Math.round(effRating(p, slot)) : p.ovr;
-              const theirs = sel && slot ? Math.round(effRating(sel.p, slot)) : 0;
-              const gain = mine - theirs;
+              const gain = sel && slot ? mine - Math.round(effRating(sel.p, slot)) : 0;
               return (
                 <li key={p.id}>
-                  <button type="button" className={`bench-card ${fit ? `bc-${fit.fit}` : ''}`} disabled={!sel || left <= 0} onClick={() => addSub(p.id)}
-                    aria-label={sel ? `Que entre ${p.name} por ${sel.p.name}` : p.name}>
-                    <PlayerFace p={p} club={me} size={34} />
-                    <span className="bc-id"><b>{p.number} · {p.name}</b><small>{p.pos} · media {p.ovr}</small></span>
-                    {slot && <FitTag pos={p.pos} slot={slot} />}
-                    <span className="bc-cmp">
-                      <span>Energía <b>{p.fitness}%</b>{sel && <> vs {sel.p.fitness}%</>}</span>
-                      {sel && <span>Rinde <b>{mine}</b> vs {theirs} <em className={gain > 0 ? 'pos' : gain < 0 ? 'neg' : ''}>{gain > 0 ? `+${gain}` : gain}</em></span>}
-                    </span>
+                  <button type="button" className={`bench-card ${fit ? `bc-${fit.fit}` : ''} ${inn === p.id ? 'is-sel' : ''}`} disabled={left <= 0} onClick={() => tapBench(p.id)}
+                    aria-pressed={inn === p.id} aria-label={sel ? `Que entre ${p.name} por ${sel.p.name}` : `Elegir a ${p.name} para que entre`}>
+                    <PlayerFace p={p} club={me} size={30} />
+                    <span className="bc-id"><b>{p.number} · {p.name}</b><small>{p.pos} · media {p.ovr} · energía {p.fitness}%</small></span>
+                    {sel && slot && (
+                      <span className="bc-gain">
+                        <FitTag pos={p.pos} slot={slot} compact />
+                        <em className={gain > 0 ? 'pos' : gain < 0 ? 'neg' : ''} title={`Rinde ${mine} en ${slot}`}>{gain > 0 ? `+${gain}` : gain}</em>
+                      </span>
+                    )}
                   </button>
                 </li>
               );
             })}
           </ul>
-          {discarded.length > 0 && (
-            <>
-              <h3 className="label">No disponibles</h3>
-              <ul className="bench-list">
-                {discarded.map(({ p, why }) => (
-                  <li key={p.id}>
-                    <span className="bench-card is-off">
-                      <PlayerFace p={p} club={me} size={28} />
-                      <span className="bc-id"><b>{p.name}</b><small>{p.pos} · {why}</small></span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
+          {discarded.length > 0 && <p className="ht-off small">No disponibles: {discarded.map(({ p, why }) => `${p.name} (${why})`).join(', ')}.</p>}
         </div>
-      </div>
 
-      <div className="ht-grid">
-        <fieldset>
-          <legend className="label">Planteamiento 2ª parte</legend>
-          <div className="seg">
-            {(Object.keys(APPROACHES) as Approach[]).map((a) => (
-              <button key={a} type="button" className={approach === a ? 'on' : ''} aria-pressed={approach === a} onClick={() => setApproach(a)}>{APPROACHES[a].label}</button>
-            ))}
-          </div>
-          <p className={`scout-hint ${hint.tone} small`}>{hint.text}.</p>
-        </fieldset>
-
-        <fieldset>
-          <legend className="label">Charla</legend>
-          <div className="ht-options">
-            {([['', 'Sin charla', 'Nada cambia.'], ['exigir', 'Exigir más', '+2 de nivel en la 2ª parte, pero más tarjetas.'], ['calmar', 'Tranquilizar', 'El rival genera un 8% menos y bajan las tarjetas.']] as const).map(([id, label, desc]) => (
-              <label key={id} className={`ht-option ${talk === id ? 'on' : ''}`}>
-                <input type="radio" name="talk" checked={talk === id} onChange={() => setTalk(id)} />
-                <span><b>{label}</b><small>{desc}</small></span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <fieldset>
-          <legend className="label">Cambios ({Math.max(0, left)} disponibles)</legend>
-          {subs.length === 0 && <p className="small">Sin cambios todavía.</p>}
-          {subs.map((s) => (
-            <div key={s.out} className="ht-sub">
-              <span><Icon name="arrowDown" size={12} className="neg" /> <b>{name(s.out)}</b> · <Icon name="arrowUp" size={12} className="pos" /> <b>{name(s.in)}</b></span>
-              <button type="button" className="link" onClick={() => setSubs(subs.filter((x) => x !== s))}>Quitar</button>
+        <div className="ht-side">
+          <fieldset>
+            <legend className="label">Planteamiento 2ª parte</legend>
+            <div className="seg seg-2x2">
+              {(Object.keys(APPROACHES) as Approach[]).map((a) => (
+                <button key={a} type="button" className={approach === a ? 'on' : ''} aria-pressed={approach === a} onClick={() => setApproach(a)}>{APPROACHES[a].label}</button>
+              ))}
             </div>
-          ))}
-          {booked.length > 0 && <p className="small ht-booked">Amonestados: {booked.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
-          <div className="ht-fresh">
-            <span className="label">Frescura del once</span>
-            <b>{freshNow}{freshPlanned !== freshNow && <> → {freshPlanned}</>}</b>
-            <span className="small">Desde el 60' un once cansado pierde fuelle; {freshPlanned > freshNow ? 'tus cambios lo retrasan.' : 'los cambios de refresco lo retrasan.'}</span>
-          </div>
-        </fieldset>
-      </div>
+            <p className={`scout-hint ${hint.tone} small`}>{hint.text}.</p>
+          </fieldset>
 
-      <div className="md-cta">
-        <button className="btn btn-play btn-xl" onClick={() => onResume({ approach, talk: talk || undefined, subs })}>
-          <Icon name="play" size={16} /> Reanudar el partido
-        </button>
+          <fieldset>
+            <legend className="label">Charla</legend>
+            <div className="seg" role="radiogroup" aria-label="Charla">
+              {TALKS.map(([id, label]) => (
+                <button key={id} type="button" role="radio" aria-checked={talk === id} className={talk === id ? 'on' : ''} onClick={() => setTalk(id)}>{label}</button>
+              ))}
+            </div>
+            <p className="small ht-talk">{TALKS.find(([id]) => id === talk)![2]}</p>
+          </fieldset>
+
+          <fieldset>
+            <legend className="label">Cambios ({Math.max(0, left)} disponibles)</legend>
+            {subs.length === 0 && swaps.length === 0 && <p className="small">Sin cambios todavía.</p>}
+            {subs.map((s) => (
+              <div key={s.out} className="ht-sub">
+                <span><Icon name="arrowDown" size={12} className="neg" /> <b>{name(s.out)}</b> · <Icon name="arrowUp" size={12} className="pos" /> <b>{name(s.in)}</b></span>
+                <button type="button" className="link" onClick={() => setSubs(subs.filter((x) => x !== s))}>Quitar</button>
+              </div>
+            ))}
+            {swaps.map((s) => (
+              <div key={s.join()} className="ht-sub">
+                <span><Icon name="transfers" size={12} /> <b>{name(s[0])}</b> a {posOf(s[0])} · <b>{name(s[1])}</b> a {posOf(s[1])}</span>
+                <button type="button" className="link" onClick={() => setSwaps(swaps.filter((x) => x !== s))}>Deshacer</button>
+              </div>
+            ))}
+            {booked.length > 0 && <p className="small ht-booked">Amonestados: {booked.map(name).join(', ')}. Otra amarilla es expulsión.</p>}
+            <div className="ht-fresh">
+              <span className="label">Frescura del once</span>
+              <b>{freshNow}{freshPlanned !== freshNow && <> → {freshPlanned}</>}</b>
+              <span className="small">Desde el 60' un once cansado pierde fuelle; {freshPlanned > freshNow ? 'tus cambios lo retrasan.' : 'los cambios de refresco lo retrasan.'}</span>
+            </div>
+          </fieldset>
+
+          <button className="btn btn-play btn-xl btn-block ht-go" onClick={() => onResume({ approach, talk: talk || undefined, subs, swaps })}>
+            <Icon name="play" size={16} /> Reanudar el partido
+          </button>
+        </div>
       </div>
     </section>
   );
@@ -408,6 +442,74 @@ function Scorebug({ H, A, hg, ag, clock, flash, live }: { H: ClubIdentity; A: Cl
   );
 }
 
+/**
+ * Retransmisión cenital a 60 fps. React pinta las fichas una vez; cada fotograma solo mueve sus `transform`.
+ * El balón sigue `ballFlow` (continuo y determinista); cada jugador persigue su puesto con suavizado y un vaivén propio.
+ */
+function Broadcast({ r, minute, hold, men, H, A, zone }: { r: MatchResult; minute: number; hold: number; men: Record<Side, number>; H: Club; A: Club; zone: number }) {
+  const seed = `${r.home}:${r.away}:${r.md}`;
+  const refs = useRef<Record<Side, (SVGGElement | null)[]>>({ home: [], away: [] });
+  const ballEl = useRef<SVGGElement>(null);
+  const clock = useRef({ minute, start: performance.now(), hold, men });
+  useLayoutEffect(() => { clock.current = { minute, start: performance.now(), hold, men }; }, [minute, hold, men]);
+  // Posición inicial fija: así un nuevo render por minuto no devuelve las fichas a su sitio entre fotogramas
+  const [start] = useState(() => {
+    const ball = ballFlow(r.events, minute, seed);
+    return { ball, home: teamTargets(H.formation, 'home', 11, ball, true), away: teamTargets(A.formation, 'away', 11, ball, false) };
+  });
+
+  useEffect(() => {
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const pos: Record<Side, Spot[]> = { home: [], away: [] };
+    const phase = { home: Array.from({ length: 11 }, (_, i) => hashSeed(`${seed}:h${i}`)), away: Array.from({ length: 11 }, (_, i) => hashSeed(`${seed}:a${i}`)) };
+    let att: Side = 'home', last = performance.now(), raf = 0;
+    const frame = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const c = clock.current;
+      const T = c.minute + Math.min(0.999, (now - c.start) / c.hold);
+      const ball = ballFlow(r.events, T, seed);
+      att = possessionAt(r.events, T, seed, att);
+      const goal = r.events.find((e) => e.type === 'gol' && e.min === Math.floor(T));
+      const t = now / 1000, k = 1 - Math.exp(-dt * 7);
+      for (const s of ['home', 'away'] as const) {
+        const targets = teamTargets((s === 'home' ? H : A).formation, s, c.men[s], ball, att === s, goal?.side === s ? eventSpot(goal, seed) : undefined);
+        targets.forEach((tg, i) => {
+          // Vaivén de cada jugador: dos ondas con fase propia, más corto en el portero y nulo con movimiento reducido
+          const ph = phase[s][i], amp = still ? 0 : i === 0 ? 0.5 : 1.5;
+          const x = tg.x + amp * (Math.sin(t * (0.9 + (ph % 7) * 0.12) + ph) * 0.7 + Math.sin(t * 2.1 + ph * 0.37) * 0.3);
+          const y = tg.y + amp * (Math.cos(t * (0.8 + (ph % 5) * 0.15) + ph * 1.3) * 0.7 + Math.sin(t * 1.7 + ph) * 0.3);
+          const p = (pos[s][i] ??= { x, y });
+          p.x += (x - p.x) * k;
+          p.y += (y - p.y) * k;
+          refs.current[s][i]?.setAttribute('transform', `translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`);
+        });
+      }
+      ballEl.current?.setAttribute('transform', `translate(${ball.x.toFixed(2)} ${ball.y.toFixed(2)})`);
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [r, seed, H, A]);
+
+  return (
+    <Pitch night label={`Campo: el balón está en ${['el tercio del local', 'el centro del campo', 'el tercio del visitante'][zone]}`}>
+      <rect className="bc-zone" x={zone * 35} y="0" width="35" height="68" />
+      {(['home', 'away'] as const).map((s) => {
+        const cl = s === 'home' ? H : A;
+        return start[s].slice(0, men[s]).map((pt, i) => (
+          <g key={`${s}${i}`} ref={(el) => { refs.current[s][i] = el; }} transform={`translate(${pt.x.toFixed(2)} ${pt.y.toFixed(2)})`}>
+            <rect x="-1" y="-1" width="2" height="2" fill={cl.colors[0]} stroke={cl.colors[1]} strokeWidth="0.45" />
+          </g>
+        ));
+      })}
+      <g ref={ballEl} className="bc-ball" transform={`translate(${start.ball.x.toFixed(2)} ${start.ball.y.toFixed(2)})`}>
+        <rect x="-0.8" y="-0.8" width="1.6" height="1.6" fill="#fffdf4" stroke="#16140F" strokeWidth="0.35" />
+      </g>
+    </Pitch>
+  );
+}
+
 function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   career: Career; r: MatchResult; from: number; end: number; pauseAt?: number; halftime?: ReactNode; onClose: () => void;
 }) {
@@ -417,7 +519,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   const paused = pauseAt !== undefined && minute >= pauseAt;
   const done = pauseAt === undefined && minute >= end;
   const H = clubOf(career, r.home), A = clubOf(career, r.away);
-  const tick = 70 / speed;
+  const tick = 100 / speed; // un partido a x1 dura unos nueve segundos: da tiempo a seguir el balón
   // Un gol congela el reloj un momento para que el cartel se vea (más corto a más velocidad)
   const hold = r.events.some((e) => e.type === 'gol' && e.min === minute) ? Math.max(tick, 1600 / speed) : tick;
 
@@ -434,12 +536,12 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   const flash = lastGoal && minute - lastGoal.min < 4 ? lastGoal.side : null;
   const clock = done ? 'Final' : paused || minute === 45 ? 'Descanso' : fmtMin(Math.max(1, minute));
 
-  // Retransmisión: balón y bloques de cada equipo, deterministas a partir del partido
-  const seed = `${r.home}:${r.away}:${r.md}`;
-  const ball = ballAt(r.events, minute, seed);
-  const men = (s: Side) => 11 - shown.filter((e) => e.type === 'roja' && e.side === s).length;
-  const glide = { transition: `transform ${Math.round(tick)}ms linear` };
+  // Retransmisión: el tercio del balón (para el resaltado y el lector de pantalla) y los que siguen en el campo
+  const ball = ballAt(r.events, minute, `${r.home}:${r.away}:${r.md}`);
   const zone = ball.x < 35 ? 0 : ball.x > 70 ? 2 : 1;
+  const reds = (s: Side) => shown.filter((e) => e.type === 'roja' && e.side === s).length;
+  const redH = reds('home'), redA = reds('away');
+  const men = useMemo(() => ({ home: 11 - redH, away: 11 - redA }), [redH, redA]);
 
   return (
     <div className="md-wrap bc">
@@ -459,20 +561,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
       {paused ? halftime : !done ? (
         <div className="bc-stage">
           <div className={`bc-pitch ${flash ? `goal-now goal-${flash}` : ''}`}>
-            <Pitch night label={`Campo: el balón está en ${['el tercio del local', 'el centro del campo', 'el tercio del visitante'][zone]}`}>
-              <rect className="bc-zone" x={zone * 35} y="0" width="35" height="68" />
-              {(['home', 'away'] as Side[]).map((s) => {
-                const cl = s === 'home' ? H : A;
-                return shapeOnPitch(cl.formation, s, ball.x, men(s)).map((pt, i) => (
-                  <g key={`${s}${i}`} style={{ ...glide, transform: `translate(${pt.x}px, ${pt.y}px)` }}>
-                    <rect x="-1" y="-1" width="2" height="2" fill={cl.colors[0]} stroke={cl.colors[1]} strokeWidth="0.45" />
-                  </g>
-                ));
-              })}
-              <g className="bc-ball" style={{ ...glide, transform: `translate(${ball.x}px, ${ball.y}px)` }}>
-                <rect x="-0.8" y="-0.8" width="1.6" height="1.6" fill="#fffdf4" stroke="#16140F" strokeWidth="0.35" />
-              </g>
-            </Pitch>
+            <Broadcast r={r} minute={minute} hold={hold} men={men} H={H} A={A} zone={zone} />
             {flash && lastGoal && (
               <div className="goal-banner" style={clubVars(flash === 'home' ? H : A)} aria-hidden="true">
                 <b>¡GOL!</b>
@@ -495,7 +584,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
         <Final career={career} r={r} onClose={onClose} />
       )}
 
-      <Timeline r={r} upto={minute} end={end} />
+      {!paused && <Timeline r={r} upto={minute} end={end} />}
     </div>
   );
 }

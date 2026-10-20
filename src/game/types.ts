@@ -99,6 +99,7 @@ export interface HalftimeChange {
   approach?: Approach;
   talk?: 'exigir' | 'calmar';
   subs?: { out: string; in: string }[];
+  swaps?: [string, string][];   // titulares que se intercambian el puesto (antes de los cambios)
 }
 
 export interface PendingMatch {
@@ -271,6 +272,7 @@ export interface Offer {
   fromClub: string;
   amount: number;
   expiresMd: number;
+  hardened?: boolean;   // tras una contraoferta rechazada: mantiene su cifra y no negocia más
 }
 
 export interface Challenge {
