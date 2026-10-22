@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import type { Player, Position } from '../game/types';
 import { positionFit } from '../game/team';
 import { FLAGS } from '../game/data';
@@ -34,6 +34,7 @@ const ICONS: Record<string, ReactNode> = {
   lock: <><rect x="5" y="11" width="14" height="10" rx="1.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></>,
   user: <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" /></>,
   bolt: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
+  settings: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />,
   logout: <path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" />,
   heart: <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />,
   doc: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></>,
@@ -133,7 +134,7 @@ export function PressSeal({ ai }: { ai: AiState }) {
   const help = ai === null
     ? 'Comprobando si hay una IA disponible para redactar la Gaceta.'
     : on
-      ? `Crónicas, noticias y escenas las redacta Claude (${ai.model}) a partir de los hechos del juego. Antes de publicar se comprueban cifras y nombres; si algo no cuadra o la IA falla, la Gaceta tira de su archivo.`
+      ? `Crónicas, noticias y escenas las redacta Claude (${ai.model}) a partir de los hechos del juego. Antes de publicar se comprueban cifras y nombres; si algo no cuadra o la IA falla, la Gaceta tira de su archivo. Privacidad: para redactar, el servidor envía a Anthropic hechos de la partida, entre ellos el nombre de míster que escribiste; no hay cuentas ni otros datos personales.`
       : 'La Gaceta se escribe con las plantillas del propio juego: no hay ninguna IA conectada y todo funciona igual. Para que la redacte Claude, copia .env.example como .env, añade tu ANTHROPIC_API_KEY y reinicia el servidor (npm run dev).';
   return (
     <>
@@ -148,16 +149,39 @@ export function PressSeal({ ai }: { ai: AiState }) {
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export function Modal({ children, onClose, wide, labelledBy }: { children: ReactNode; onClose?: () => void; wide?: boolean; labelledBy?: string }) {
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!onClose) return;
     const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, [onClose]);
+  // Foco: entra en el diálogo, el tabulador no se escapa al contenido de detrás y al cerrar vuelve a quien lo abrió
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!el.contains(document.activeElement)) el.focus();
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.getClientRects().length > 0);
+      if (!items.length) { e.preventDefault(); return; }
+      const first = items[0], last = items[items.length - 1], now = document.activeElement;
+      if (e.shiftKey && (now === first || now === el)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && now === last) { e.preventDefault(); first.focus(); }
+    };
+    el.addEventListener('keydown', trap);
+    return () => {
+      el.removeEventListener('keydown', trap);
+      if (opener?.isConnected) opener.focus();
+    };
+  }, []);
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
-      <div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
+      <div ref={box} tabIndex={-1} className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
         {onClose && <button className="modal-x" onClick={onClose} aria-label="Cerrar"><Icon name="close" /></button>}
         {children}
       </div>

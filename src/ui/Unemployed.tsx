@@ -1,7 +1,7 @@
 // En el paro: dos clubes en apuros llaman al despacho. Si no aceptas ninguno, la carrera termina.
 import { useState } from 'react';
 import type { Career } from '../game/types';
-import { DIFFICULTY, DIVISION_NAME, clubFinances } from '../game/data';
+import { DIFFICULTY, DIVISION_NAME, clubFinances, extremeChallenge } from '../game/data';
 import { club, hasPlayed, positionLabel } from '../game/league';
 import { ClubDossier } from './Dossier';
 
@@ -25,7 +25,7 @@ export function Unemployed({ career, onAccept, onRetire }: { career: Career; onA
         {career.jobOffers.map((o) => {
           const cl = club(career, o.clubId);
           return (
-            <ClubDossier key={o.clubId} id={o.clubId} division={cl.division} level={cl.base} target={o.target}
+            <ClubDossier key={o.clubId} id={o.clubId} division={cl.division} level={cl.base} target={o.target} extreme={extremeChallenge(career.clubs, o.clubId)}
               budget={clubFinances(o.clubId).budget * DIFFICULTY[career.difficulty].budget * cash}
               note={hasPlayed(career, o.clubId) ? `Ahora: ${positionLabel(career, o.clubId)} en ${DIVISION_NAME[cl.division]}` : undefined}
               pickLabel="Aceptar el banquillo" onPick={() => onAccept(o.clubId)} />

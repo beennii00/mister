@@ -14,6 +14,38 @@ const idolScore = (p: Player) => (p.season.goals + p.season.assists) * 2 + p.sea
 /** El jugador al que la grada corea: goles, noches de MVP, nivel y, si es de la casa, un plus. */
 export const pickIdol = (squad: Player[]) => [...squad].sort((a, b) => idolScore(b) - idolScore(a) || a.id.localeCompare(b.id))[0]?.id;
 
+// ——— Hitos de un jugador (solo con datos que el juego guarda) ———
+export interface Honour { label: string; gold?: boolean }
+const yearLabel = (y: number) => `${y}/${String((y + 1) % 100).padStart(2, '0')}`;
+
+/** Premios de temporadas anteriores con este club (MVP, pichichi, revelación), por nombre en el resumen de cada curso. */
+export function seasonAwards(c: Career, p: Pick<Player, 'name'>): Honour[] {
+  return c.history.filter((h) => !h.clubId || h.clubId === c.clubId).flatMap((h) => [
+    h.bestPlayer?.name === p.name ? { label: `MVP ${yearLabel(h.year)}`, gold: true } : null,
+    h.topScorer?.name === p.name ? { label: `Pichichi ${yearLabel(h.year)} (${h.topScorer.goals})`, gold: true } : null,
+    h.breakout?.name === p.name ? { label: `Revelación ${yearLabel(h.year)}` } : null,
+  ].filter((x): x is Honour => !!x));
+}
+
+/** Leyenda del club: tres o más premios de temporada con el club, o ídolo de la grada formado en la cantera con algún premio. */
+export function isLegend(c: Career, p: Player): boolean {
+  const awards = seasonAwards(c, p).length;
+  return awards >= 3 || (c.idolId === p.id && p.academy && awards >= 1);
+}
+
+export function playerHonours(c: Career, p: Player): Honour[] {
+  const me = userClub(c);
+  if (!me.squad.some((x) => x.id === p.id)) return [];
+  return [
+    isLegend(c, p) ? { label: 'Leyenda del club', gold: true } : null,
+    me.captainId === p.id ? { label: 'Capitán' } : null,
+    c.idolId === p.id ? { label: 'Ídolo de la grada' } : null,
+    p.academy ? { label: 'Formado en la cantera' } : null,
+    p.signedSeason !== undefined ? { label: `Fichado en la temporada ${p.signedSeason}${p.boughtFor !== undefined ? ` por ${fmtMoney(p.boughtFor)}` : ''}` } : null,
+    ...seasonAwards(c, p),
+  ].filter((x): x is Honour => !!x);
+}
+
 // ——— Acciones de despacho ———
 export const OFFICE_COOLDOWN = 6;
 export type OfficeKind = 'capitanes' | 'dia_club' | 'margen';
@@ -24,13 +56,14 @@ const popularDayCost = (c: Career) => roundMoney(finances(c).gate * gateMult(c.f
 export const OFFICE: Record<OfficeKind, { label: string; effect: (c: Career) => string }> = {
   capitanes: { label: 'Reunión con los capitanes', effect: (c) => (c.credibility >= 60 ? 'Vestuario +6' : c.credibility >= 40 ? 'Vestuario +2' : 'Te ven falso: vestuario −5') },
   dia_club: { label: 'Día del club', effect: (c) => `Afición +8 · −${fmtMoney(popularDayCost(c))} de taquilla` },
-  margen: { label: 'Pedir margen a la junta', effect: () => 'Junta +8 · tu palabra −10' },
+  margen: { label: 'Pedir margen a la junta', effect: () => 'Junta +8 · tu palabra −10 · una vez por temporada' },
 };
 
 export function officeBlocker(c: Career, kind: OfficeKind): string | null {
   if (!officeReady(c)) return `Disponible en la jornada ${c.officeNext % 100}`;
   if (kind === 'dia_club' && c.balance < popularDayCost(c)) return 'Caja insuficiente';
   if (kind === 'margen' && c.credibility < 20) return 'Tu palabra ya no vale nada en el palco';
+  if (kind === 'margen' && c.mods.marginSeason === c.season) return 'La junta ya te dio margen esta temporada';
   return null;
 }
 
@@ -51,6 +84,7 @@ export function officeAction(career: Career, kind: OfficeKind): TxResult {
   } else {
     c.credibility = Math.max(0, c.credibility - 10);
     board(c, 8);
+    c.mods.marginSeason = c.season;
     msg = 'La junta te da unas semanas más. Lo apunta en tu cuenta.';
   }
   c.officeNext = absMd(c) + OFFICE_COOLDOWN;
@@ -85,7 +119,7 @@ export const PROJECTS: Record<ProjectKind, ProjectDef> = {
     cost: (c) => roundMoney(Math.max(250_000, budgetOf(c) * 0.12)),
   },
   palcos: {
-    label: () => 'Palcos y área comercial', effect: 'Ingresos fijos cada jornada; la grada perdona menos las derrotas en casa', days: 5,
+    label: () => 'Palcos y área comercial', effect: 'Ingresos extra en cada partido en casa; la grada perdona menos las derrotas en casa', days: 5,
     cost: (c) => roundMoney(Math.max(500_000, budgetOf(c) * 0.25)),
     blocker: (c) => (c.facilities.level < 2 ? 'Necesita un estadio profesional' : null),
   },

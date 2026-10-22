@@ -1,5 +1,6 @@
 // Typed domain model. The engine (src/game/*) is the single source of truth;
 // UI and AI only read these structures.
+import type { Dilemma } from './dilemmas';
 
 export type Position = 'POR' | 'DFC' | 'LAT' | 'MCD' | 'MC' | 'MCO' | 'EXT' | 'DC';
 export type Formation = '4-3-3' | '4-4-2' | '4-2-3-1' | '3-5-2' | '5-3-2';
@@ -194,6 +195,7 @@ export interface NewsItem {
   quote?: { text: string; by: string };
   tone: Tone;
   ai: boolean;
+  clubId?: string;   // club que dirigía el míster cuando salió (las antiguas no lo traen)
 }
 
 export interface EffectTag { text: string; tone: Tone; promise?: boolean }
@@ -234,6 +236,8 @@ export interface Memory {
   text: string;              // en boca del protagonista
   weight: number;            // relevancia para la narrativa
   promiseId?: string;
+  kind?: 'promesa' | 'hito' | 'club';   // de dónde sale: una promesa, un hito deportivo o un cambio de banquillo (sin tipo: promesa)
+  clubId?: string;           // club en el que ocurrió
 }
 
 export interface EventChoice {
@@ -283,6 +287,10 @@ export interface Challenge {
 
 export interface LedgerEntry { season: number; md: number; label: string; amount: number }
 
+export interface SeasonPulse { board: number; fans: number; morale: number; balance: number; md?: number }
+/** Una decisión de despacho, tal como la contó la prensa. `weight`: cuántas consecuencias tenía (más si comprometía la palabra). */
+export interface SeasonDecision { md: number; title: string; choice: string; tone: Tone; weight: number }
+
 export interface SeasonSummary {
   season: number;
   year: number;
@@ -306,6 +314,7 @@ export interface SeasonSummary {
   club?: string;
   division?: Division;         // donde jugó el usuario (los resúmenes antiguos: 1ª)
   cupRuns?: { name: string; reached: string; won: boolean }[];
+  decisions?: SeasonDecision[];  // las que marcaron el curso (máx. 4)
   boardDelta: number;
   changes: { name: string; age: number; from: number; to: number }[];
   story: { id: string; title: string; body: string; ai: boolean };
@@ -343,6 +352,9 @@ export interface Career {
   id: string;
   seed: number;
   daily: boolean;
+  dailyScenario?: string;     // escenario del reto del día (daily.ts)
+  dailyDate?: string;         // fecha UTC del reto
+  dailyAttempt?: number;      // intento de ese día (solo el primero vale para comparar)
   manager: string;
   clubId: string;
   difficulty: Difficulty;
@@ -351,10 +363,12 @@ export interface Career {
   md: number;                 // próxima jornada (1..totalMd)
   phase: 'season' | 'season_end' | 'unemployed' | 'fired';
   firedReason?: string;
-  clubs: Club[];              // las dos divisiones de la Liga Meridional
+  retired?: boolean;          // fin de carrera por decisión propia (rechazó las ofertas del paro), no por cese
+  sackedBy?: string[];        // clubes que han cesado al míster en esta carrera (no vuelven a ofrecerle el banquillo)
+  clubs: Club[];              // las tres divisiones de la Liga Meridional
   guests: Club[];             // rivales extranjeros de la Copa Continental de esta temporada
   cups: Cup[];                // cuadros de la temporada en curso
-  fixtures: Fixture[];        // liga: 1ª y 2ª
+  fixtures: Fixture[];        // liga: las tres divisiones
   results: MatchResult[];     // partidos del usuario en la temporada actual (liga y copas)
   lineup: (string | null)[];
   balance: number;
@@ -364,11 +378,16 @@ export interface Career {
   news: NewsItem[];
   events: GameEvent[];        // pendientes de decisión
   eventLog: Record<string, number>;
+  dilemmas?: Dilemma[];       // dilemas inventados por la IA, en reserva hasta que el motor saque uno
   market: MarketPlayer[];
   offers: Offer[];
   challenges: Challenge[];
   stats: CareerStats;
-  seasonLog: { beatLeader: number; boldPress: number };
+  seasonLog: {
+    beatLeader: number; boldPress: number;
+    start?: SeasonPulse;            // cómo estaban junta, afición, vestuario y caja al empezar el curso (o al llegar al club)
+    decisions?: SeasonDecision[];   // decisiones de despacho de la temporada (máx. 12)
+  };
   mods: {
     loanPerMd: number; loanLeft: number;
     staffCuts: boolean;
@@ -379,6 +398,7 @@ export interface Career {
     stadiumNamed: boolean;                 // el naming del estadio es permanente
     devPlans: Record<string, number>;      // jugador → temporada en la que tuvo plan de desarrollo
     cupBonus: number;                      // prima prometida a la plantilla si pasa la próxima eliminatoria
+    marginSeason?: number;                 // temporada en la que esta junta ya concedió margen (una vez por temporada)
   };
   history: SeasonSummary[];
   pendingSeason?: SeasonSummary;
@@ -415,8 +435,15 @@ export interface Facilities {
 }
 
 export interface Meta {
-  unlocked: Record<string, { season: number; club: string; date: string }>;
+  unlocked: Record<string, { season: number; club: string; date: string; career?: string }>;
   spent: number;
   perks: string[];
-  careers: { id: string; manager: string; club: string; seasons: number; best: number; titles: number; end: string; date: string }[];
+  careers: CareerRecord[];
+  dailyLog?: Record<string, { scenario: string; attempts: number; first?: { success: boolean; detail: string } }>;
+}
+
+/** Ficha de una carrera terminada o abandonada. `best` es el mejor puesto final y `bestDiv` su división (0 si no acabó ninguna temporada). */
+export interface CareerRecord {
+  id: string; manager: string; club: string; seasons: number; best: number; bestDiv?: Division; titles: number;
+  end: 'Destituido' | 'Retirado' | 'Abandonada' | string; date: string;
 }

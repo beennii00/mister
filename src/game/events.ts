@@ -1,11 +1,12 @@
 // Eventos con decisiones. Cada opción modifica el estado real de la carrera.
-import type { Career, EffectTag, EventChoice, GameEvent, NewsKind, Player, Position } from './types';
-import { GIANT_CLUBS, assignNumbers, baseWage, makePlayer, playerValue, roundMoney } from './data';
-import { OBJ_STEPS, club, nextFixture, objectiveLabel, objectiveText, positionOf, table, totalMatchdays, userClub, userCupTie, userDivision } from './league';
+import type { Career, EffectTag, EventChoice, GameEvent, NewsKind, Player, Position, Tone } from './types';
+import { BOARD_TRAIT_LABEL, DIVISION_TITLE, GIANT_CLUBS, assignNumbers, baseWage, boardTrait, makePlayer, playerValue, roundMoney } from './data';
+import { OBJ_STEPS, club, hasPlayed, lcFirst, nextFixture, objectiveLabel, objectiveText, positionOf, table, totalMatchdays, userClub, userCupTie, userDivision } from './league';
+import { EFFECTS, validateDilemma, type Dilemma, type EffectKey } from './dilemmas';
 import { APPROACHES, FORMATIONS, autoLineup, effRating, posPenalty } from './team';
 import { buildSheet, simulateMatch, aiApproach } from './sim';
-import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne } from './common';
+import { makeRng, clamp, hashString, type Rng } from './rng';
+import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne, teamMorale } from './common';
 import { MAX_SQUAD, executeSale, maybeIncomingOffer, sellBlocker, squadRef } from './transfers';
 import { marketHasUpgrade, memoryFacts, promiseBlocker, promiseNoSell, promisePlayingTime, promisePoints, promiseSigning, promiseTag, trustNote, trusted, weakestLine } from './promises';
 
@@ -42,6 +43,45 @@ const lastResults = (c: Career, n: number) =>
 const objOf = (c: Career, t: number) => objectiveLabel(t, userDivision(c));
 /** Titulares disponibles ahora mismo. */
 const starters = (c: Career) => c.lineup.map((id) => findP(c, id ?? undefined)).filter((p): p is Player => !!p && !p.out);
+/** Una de varias redacciones del mismo hecho, elegida por semilla y jornada sin consumir el azar de la partida. */
+const vary = <T>(c: Career, id: string, versions: T[]): T => versions[hashString(`${c.seed}:${abs(c)}:${id}`) % versions.length];
+
+// ——— Dilemas de la IA: efectos del catálogo cerrado aplicados con magnitudes fijas ———
+const TOPIC_LABEL: Record<Dilemma['topic'], string> = { vestuario: 'Vestuario', junta: 'Junta directiva', prensa: 'Prensa', finanzas: 'Finanzas', cantera: 'Cantera' };
+/** Lo que mueve un efecto de caja: pequeño respecto al presupuesto del club. */
+const dilemmaCash = (c: Career) => roundMoney(clamp(finances(c).budget * 0.02, 40_000, 600_000));
+function effectTag(key: EffectKey, amount: number, who?: string): EffectTag {
+  const t = EFFECTS[key].tone;
+  const text: Record<EffectKey, string> = {
+    vestuario_mas: 'Vestuario +4', vestuario_menos: 'Vestuario −4', aficion_mas: 'Afición +4', aficion_menos: 'Afición −4',
+    junta_mas: 'Junta +4', junta_menos: 'Junta −4', caja_mas: fmtMoney(amount, true), caja_menos: `−${fmtMoney(amount)}`,
+    forma_mas: 'Mejor forma del once', forma_menos: 'Peor forma del once', fisico_mas: 'Físico del once +6', fisico_menos: 'Físico del once −6',
+    palabra_mas: 'Tu palabra +3', palabra_menos: 'Tu palabra −3', jugador_mas: `Moral de ${who} +10`, jugador_menos: `Moral de ${who} −10`,
+  };
+  return { text: text[key], tone: t };
+}
+function applyEffect(c: Career, key: EffectKey, amount: number, p?: Player) {
+  const xi = starters(c);
+  switch (key) {
+    case 'vestuario_mas': return moraleAll(c, 4);
+    case 'vestuario_menos': return moraleAll(c, -4);
+    case 'aficion_mas': return fans(c, 4);
+    case 'aficion_menos': return fans(c, -4);
+    case 'junta_mas': return board(c, 4);
+    case 'junta_menos': return board(c, -4);
+    case 'caja_mas': return money(c, amount, 'Decisión del despacho');
+    case 'caja_menos': return money(c, -amount, 'Decisión del despacho');
+    case 'forma_mas': for (const x of xi) x.form = clamp(x.form + 0.3, 4, 9.5); return;
+    case 'forma_menos': for (const x of xi) x.form = clamp(x.form - 0.3, 4, 9.5); return;
+    case 'fisico_mas': for (const x of xi) x.fitness = clamp(x.fitness + 6, 0, 100); return;
+    case 'fisico_menos': for (const x of xi) x.fitness = clamp(x.fitness - 6, 30, 100); return;
+    case 'palabra_mas': c.credibility = clamp(c.credibility + 3, 0, 100); return;
+    case 'palabra_menos': c.credibility = clamp(c.credibility - 3, 0, 100); return;
+    case 'jugador_mas': if (p) moraleOne(p, 10); return;
+    case 'jugador_menos': if (p) moraleOne(p, -10); return;
+  }
+}
+const dilemmaKeys = (ev: GameEvent, choice: string) => String(ev.data[`e${'abc'.indexOf(choice)}`] ?? '').split(',').filter(Boolean) as EffectKey[];
 
 const DEFS: EventDef[] = [
   {
@@ -55,8 +95,12 @@ const DEFS: EventDef[] = [
       const newWage = roundMoney(p.wage * 1.45);
       const amb = p.personality === 'ambicioso';
       return {
-        kicker: 'Mercado · Oferta formal', title: `El ${buyer} va a por ${p.name}`, playerId: p.id,
-        body: `El ${buyer} ha presentado una oferta formal de ${fmtMoney(amount)} por ${p.name}, tu jugador más determinante (${p.ovr} de media). El jugador está tentado: puede ser el salto de su carrera. La decisión es tuya.`,
+        kicker: 'Mercado · Oferta formal', playerId: p.id,
+        ...vary(c, 'oferta_estrella', [
+          { title: `El ${buyer} va a por ${p.name}`, body: `El ${buyer} ha presentado una oferta formal de ${fmtMoney(amount)} por ${p.name}, tu jugador más determinante (${p.ovr} de media). El jugador está tentado: puede ser el salto de su carrera. La decisión es tuya.` },
+          { title: `${p.name}, en la agenda del ${buyer}`, body: `Llamada a primera hora: el ${buyer} pone ${fmtMoney(amount)} sobre la mesa por ${p.name} (${p.ovr} de media), el jugador que más pesa en tu once. Al futbolista le brillan los ojos; la última palabra es tuya.` },
+          { title: `El ${buyer} pone dinero por ${p.name}`, body: `El ${buyer} no se anda con rodeos: ${fmtMoney(amount)} por ${p.name}, tu jugador más determinante (${p.ovr} de media). Su entorno ya sueña con el salto. Decides tú.` },
+        ]),
         data: { buyer, amount, newWage },
         choices: [
           { id: 'aceptar', label: 'Aceptar la oferta', desc: 'Ingresas una cifra enorme, pero el equipo pierde a su referente.', effects: [pos(fmtMoney(amount, true)), neg('Pierdes a tu mejor jugador'), neg('Vestuario −4 · Afición −5')] },
@@ -99,8 +143,12 @@ const DEFS: EventDef[] = [
     create(c, rng) {
       const p = rng.weighted(youngCandidates(c), (x) => x.pot - x.ovr);
       return {
-        kicker: 'Vestuario · Cantera', title: `${p.name} pide paso`, playerId: p.id,
-        body: `${p.name} (${p.age} años, ${p.ovr} de media y potencial ${p.pot}) ha pedido una reunión. Siente que entrena mejor que algunos titulares y quiere minutos ya. Su agente deja caer que hay clubes interesados.`,
+        kicker: 'Vestuario · Cantera', playerId: p.id,
+        ...vary(c, 'canterano_minutos', [
+          { title: `${p.name} pide paso`, body: `${p.name} (${p.age} años, ${p.ovr} de media y potencial ${p.pot}) ha pedido una reunión. Siente que entrena mejor que algunos titulares y quiere minutos ya. Su agente deja caer que hay clubes interesados.` },
+          { title: `${p.name} llama a la puerta del once`, body: `${p.name} (${p.age} años, ${p.ovr} de media, techo de ${p.pot}) te espera a la salida del entrenamiento. Dice que está para jugar ya, y su agente deja caer que hay clubes preguntando.` },
+          { title: `${p.name} se cansa de esperar`, body: `En la ciudad deportiva todos hablan de ${p.name}: ${p.age} años, ${p.ovr} de media y potencial ${p.pot}. Él lo sabe y pide minutos; su agente, mientras, escucha a otros clubes.` },
+        ]),
         data: {},
         choices: [
           { id: 'titular', label: 'Darle la titularidad', desc: 'Entra en el once del próximo partido y gana confianza.', effects: [neu('Entra en el once'), pos('Moral +15 · Potencial +2'), neg('El titular desplazado se enfada')] },
@@ -158,8 +206,12 @@ const DEFS: EventDef[] = [
       const losses = lastResults(c, 3).filter((r) => r === 'L').length;
       const { line, minOvr } = weakestLine(c);
       return {
-        kicker: 'Vestuario · Capitán', title: `${cap.name} da un golpe en la mesa`, playerId: cap.id,
-        body: `El capitán ${cap.name} ha pedido hablar contigo tras ${losses} derrotas en los últimos tres partidos. Cree que el equipo ha perdido la identidad y que algunos compañeros no están dando la talla. El vestuario espera tu reacción.`,
+        kicker: 'Vestuario · Capitán', playerId: cap.id,
+        ...vary(c, 'capitan_queja', [
+          { title: `${cap.name} da un golpe en la mesa`, body: `El capitán ${cap.name} ha pedido hablar contigo tras ${losses} derrotas en los últimos tres partidos. Cree que el equipo ha perdido la identidad y que algunos compañeros no están dando la talla. El vestuario espera tu reacción.` },
+          { title: `El capitán ${cap.name} rompe el silencio`, body: `${losses} derrotas en tres partidos y el capitán ya no se calla. ${cap.name} cree que el equipo ha perdido el rumbo y que hay compañeros que no están a la altura. Todo el vestuario mira cómo respondes.` },
+          { title: `${cap.name} pide explicaciones`, body: `${cap.name} cierra la puerta del despacho: tras ${losses} derrotas en los últimos tres partidos, el capitán siente que el equipo se desdibuja y señala a algunos compañeros. Tu respuesta marcará al grupo.` },
+        ]),
         data: { losses, line, minOvr },
         choices: [
           { id: 'publico', label: 'Darle la razón en público', desc: 'Respaldas al capitán delante de todos.', effects: [pos('Vestuario +5'), pos(`${cap.name} +8`), neg('Junta −4: imagen de debilidad')] },
@@ -191,7 +243,7 @@ const DEFS: EventDef[] = [
   {
     id: 'junta_objetivo', news: 'junta', cooldown: 99,
     headlines: (c, ev) => (ev.data.mode === 'subir'
-      ? { aceptar: `El míster recoge el guante: ${objOf(c, Number(ev.data.nt)).toLowerCase()}`, rechazar: 'El míster frena a la junta y mantiene el objetivo' }
+      ? { aceptar: `El míster recoge el guante: ${lcFirst(objOf(c, Number(ev.data.nt)))}`, rechazar: 'El míster frena a la junta y mantiene el objetivo' }
       : { aceptar: 'La junta rebaja el objetivo y recorta el presupuesto', rechazar: 'El míster mantiene el objetivo pese a la mala racha' }),
     weight(c) {
       if (c.md < 7 || c.md > 12) return 0;
@@ -205,8 +257,11 @@ const DEFS: EventDef[] = [
       if (p <= t - 2) {
         const nt = steps[Math.max(0, idx - 1)];
         return {
-          kicker: 'Junta directiva · Objetivos', title: 'La junta sube el listón',
-          body: `Vais ${p}º y el consejo está encantado. Proponen ampliar el objetivo a «${objOf(c, nt)}» con una prima un 50% mayor si lo consigues. Rechazarlo se leería como falta de ambición.`,
+          kicker: 'Junta directiva · Objetivos',
+          ...vary(c, 'junta_subir', [
+            { title: 'La junta sube el listón', body: `Vais ${p}º y el consejo está encantado. Proponen ampliar el objetivo a «${objOf(c, nt)}» con una prima un 50% mayor si lo consigues. Rechazarlo se leería como falta de ambición.` },
+            { title: 'El palco quiere más', body: `El equipo va ${p}º y en el palco se frotan las manos. El consejo propone un objetivo más ambicioso, «${objOf(c, nt)}», con una prima un 50% mayor si se logra. Decir que no sonaría a poca ambición.` },
+          ]),
           data: { mode: 'subir', nt },
           choices: [
             { id: 'aceptar', label: 'Aceptar el reto', desc: 'Más presión, más recompensa.', effects: [neu(`Objetivo: ${objOf(c, nt)}`), pos('Prima de objetivo +50%'), pos('Junta +5')] },
@@ -217,8 +272,11 @@ const DEFS: EventDef[] = [
       const nt = steps[Math.min(steps.length - 1, idx + 1)];
       const cut = roundMoney(Math.max(300_000, finances(c).budget * 0.08));
       return {
-        kicker: 'Junta directiva · Objetivos', title: 'La junta rebaja las expectativas',
-        body: `Con el equipo ${p}º, el consejo propone rebajar el objetivo a «${objOf(c, nt)}» a cambio de recortar ${fmtMoney(cut)} del presupuesto. Mantener el objetivo actual supone seguir con la soga al cuello.`,
+        kicker: 'Junta directiva · Objetivos',
+        ...vary(c, 'junta_bajar', [
+          { title: 'La junta rebaja las expectativas', body: `Con el equipo ${p}º, el consejo propone rebajar el objetivo a «${objOf(c, nt)}» a cambio de recortar ${fmtMoney(cut)} del presupuesto. Mantener el objetivo actual supone seguir con la soga al cuello.` },
+          { title: 'El consejo pide realismo', body: `El equipo es ${p}º y el consejo se pone realista: ofrece bajar el objetivo a «${objOf(c, nt)}», pero recortando ${fmtMoney(cut)} del presupuesto. Mantener el reto actual es seguir con la soga al cuello.` },
+        ]),
         data: { mode: 'bajar', nt, cut },
         choices: [
           { id: 'aceptar', label: 'Aceptar el nuevo objetivo', desc: 'Respiras, pero pierdes recursos.', effects: [neu(`Objetivo: ${objOf(c, nt)}`), neg(`−${fmtMoney(cut)}`), pos('Junta +3')] },
@@ -229,17 +287,17 @@ const DEFS: EventDef[] = [
     resolve(c, ev, choice) {
       const nt = Number(ev.data.nt);
       if (ev.data.mode === 'subir') {
-        if (choice === 'aceptar') { c.board.target = nt; c.mods.bonusMult = 1.5; board(c, 5); return `Nuevo objetivo: ${objOf(c, nt).toLowerCase()}. El palco sueña.`; }
+        if (choice === 'aceptar') { c.board.target = nt; c.mods.bonusMult = 1.5; board(c, 5); return `Nuevo objetivo: ${lcFirst(objOf(c, nt))}. El palco sueña.`; }
         board(c, -6); return 'La junta toma nota de tu prudencia. No le ha gustado.';
       }
-      if (choice === 'aceptar') { c.board.target = nt; money(c, -Number(ev.data.cut), 'Recorte presupuestario'); board(c, 3); return `Objetivo rebajado a ${objOf(c, nt).toLowerCase()}, con recorte incluido.`; }
+      if (choice === 'aceptar') { c.board.target = nt; money(c, -Number(ev.data.cut), 'Recorte presupuestario'); board(c, 3); return `Objetivo rebajado a ${lcFirst(objOf(c, nt))}, con recorte incluido.`; }
       board(c, -2); moraleAll(c, 3); return 'Mantienes el reto. El vestuario agradece la confianza.';
     },
   },
   {
     id: 'presion_financiera', news: 'finanzas', cooldown: 8,
     headlines: () => ({ pagar: 'El club salda el pago extraordinario con su caja', prestamo: 'El club pide un préstamo para tapar el agujero', recortes: 'Tijeretazo en el cuerpo técnico para cuadrar las cuentas' }),
-    weight: (c) => (c.md >= 3 ? (c.balance < 2_000_000 ? 1.2 : 0.7) : 0),
+    weight: (c) => (c.md < 3 || c.balance >= finances(c).budget ? 0 : c.balance < 2_000_000 ? 1.2 : 0.7),
     create(c, rng) {
       const cost = roundMoney(Math.max(400_000, finances(c).budget * rng.float(0.06, 0.12)));
       const reason = rng.pick([
@@ -250,8 +308,12 @@ const DEFS: EventDef[] = [
       ]);
       const loan = roundMoney((cost * 1.3) / 8);
       return {
-        kicker: 'Finanzas · Urgente', title: 'Golpe a las cuentas',
-        body: `${reason}. El club debe afrontar un pago de ${fmtMoney(cost)} de forma inmediata. El director financiero te presenta tres salidas.`,
+        kicker: 'Finanzas · Urgente',
+        ...vary(c, 'presion_financiera', [
+          { title: 'Golpe a las cuentas', body: `${reason}. El club debe afrontar un pago de ${fmtMoney(cost)} de forma inmediata. El director financiero te presenta tres salidas.` },
+          { title: 'Un agujero inesperado en la caja', body: `${reason}: hay que pagar ${fmtMoney(cost)} ya. El director financiero entra en tu despacho con tres salidas sobre la mesa.` },
+          { title: 'Pago urgente en el club', body: `Malas noticias desde las oficinas. ${reason}, y la factura asciende a ${fmtMoney(cost)}. Hay tres maneras de afrontarla.` },
+        ]),
         data: { cost, loan },
         choices: [
           { id: 'pagar', label: 'Pagar de la caja', desc: 'Sin hipotecas: se paga y se olvida.', effects: [neg(`−${fmtMoney(cost)}`)] },
@@ -280,8 +342,12 @@ const DEFS: EventDef[] = [
       const gain = Math.min(rng.int(3, 5), p.pot - p.ovr + 2);
       const newWage = roundMoney(Math.max(p.wage, baseWage(p.ovr + gain, p.age)) * 1.4);
       return {
-        kicker: 'Cantera · Revelación', title: `El estirón de ${p.name}`, playerId: p.id,
-        body: `Los técnicos no dan crédito: ${p.name} (${p.age} años) ha dado un salto enorme en las últimas semanas. Su media sube de ${p.ovr} a ${p.ovr + gain}. Los ojeadores rivales ya lo han detectado.`,
+        kicker: 'Cantera · Revelación', playerId: p.id,
+        ...vary(c, 'joven_explota', [
+          { title: `El estirón de ${p.name}`, body: `Los técnicos no dan crédito: ${p.name} (${p.age} años) ha dado un salto enorme en las últimas semanas. Su media sube de ${p.ovr} a ${p.ovr + gain}. Los ojeadores rivales ya lo han detectado.` },
+          { title: `${p.name} se dispara`, body: `En los entrenamientos ${p.name} (${p.age} años) parece otro jugador: pasa de ${p.ovr} a ${p.ovr + gain} de media en pocas semanas. Y no eres el único que lo ha visto: los ojeadores rivales ya toman nota.` },
+          { title: `Nadie esperaba esto de ${p.name}`, body: `${p.name} tiene ${p.age} años y un salto que nadie vio venir: de ${p.ovr} a ${p.ovr + gain} de media. Los rivales ya preguntan por él.` },
+        ]),
         data: { gain, newWage },
         choices: [
           { id: 'renovar', label: 'Blindarlo con un contrato largo', desc: 'Cinco años y un sueldo acorde a su nuevo nivel.', effects: [neg(`Salario → ${fmtMoney(newWage)}/año`), pos('Contrato de 5 años'), pos('Moral +10')] },
@@ -309,8 +375,11 @@ const DEFS: EventDef[] = [
       const rival = rng.pick(c.clubs.filter((x) => x.id !== c.clubId));
       const gate = roundMoney(finances(c).gate * 0.6);
       return {
-        kicker: 'Club · Amistoso', title: `El ${rival.name} propone un amistoso`,
-        body: `Aprovechando el parón, el ${rival.name} os invita a un amistoso en ${rival.stadium}. Taquilla a repartir y minutos para quien los necesite, pero también riesgo de lesiones y desgaste.`,
+        kicker: 'Club · Amistoso',
+        ...vary(c, 'amistoso', [
+          { title: `El ${rival.name} propone un amistoso`, body: `Aprovechando el parón, el ${rival.name} os invita a un amistoso en ${rival.stadium}. Taquilla a repartir y minutos para quien los necesite, pero también riesgo de lesiones y desgaste.` },
+          { title: `Invitación del ${rival.name} para el parón`, body: `El ${rival.name} llama para jugar un amistoso en ${rival.stadium} durante el parón. Hay taquilla para repartir y minutos para quien los pida, pero también piernas cansadas y riesgo de lesión.` },
+        ]),
         data: { rival: rival.id, gate },
         choices: [
           { id: 'titulares', label: 'Aceptar con los titulares', desc: 'Partido de verdad: ritmo y orgullo en juego.', effects: [pos(fmtMoney(gate, true)), neg('Titulares −12 de físico'), neg('Riesgo de lesión'), pos('Ganar refuerza la moral')] },
@@ -362,8 +431,12 @@ const DEFS: EventDef[] = [
       const cl = userClub(c);
       const off = cl.approach === 'ofensivo';
       return {
-        kicker: 'Afición · Protesta', title: 'La grada estalla contra el planteamiento',
-        body: `Pitos y pañuelos tras la última derrota. La afición considera que el planteamiento ${APPROACHES[cl.approach].label.toLowerCase()} ${off ? 'deja al equipo desnudo atrás' : 'es demasiado conservador'} y exige un cambio. Las peñas han convocado una protesta a las puertas de ${cl.stadium}.`,
+        kicker: 'Afición · Protesta',
+        ...vary(c, 'aficion_critica', [
+          { title: 'La grada estalla contra el planteamiento', body: `Pitos y pañuelos tras la última derrota. La afición considera que el planteamiento ${APPROACHES[cl.approach].label.toLowerCase()} ${off ? 'deja al equipo desnudo atrás' : 'es demasiado conservador'} y exige un cambio. Las peñas han convocado una protesta a las puertas de ${cl.stadium}.` },
+          { title: `Pitos y pañuelos en ${cl.stadium}`, body: `La derrota deja la grada en pie de guerra. Para las peñas, el estilo ${APPROACHES[cl.approach].label.toLowerCase()} ${off ? 'deja al equipo vendido atrás' : 'es demasiado timorato'}, y han convocado una protesta frente a ${cl.stadium}.` },
+          { title: 'La afición pide otro fútbol', body: `Tras la derrota, la grada no se calla: el planteamiento ${APPROACHES[cl.approach].label.toLowerCase()} ${off ? 'deja demasiados huecos atrás' : 'no da para ganar'}. Las peñas se concentrarán a las puertas de ${cl.stadium}.` },
+        ]),
         data: { to: off ? 'equilibrado' : 'ofensivo' },
         choices: [
           { id: 'ceder', label: off ? 'Pasar a un estilo equilibrado' : 'Cambiar a un estilo ofensivo', desc: 'Escuchas a la grada y cambias el plan.', effects: [neu(`Táctica → ${APPROACHES[off ? 'equilibrado' : 'ofensivo'].label}`), pos('Afición +8'), pos('Junta +2')] },
@@ -383,7 +456,7 @@ const DEFS: EventDef[] = [
     },
   },
   {
-    id: 'rueda_prensa', news: 'prensa', cooldown: 4,
+    id: 'rueda_prensa', news: 'prensa', cooldown: 8,
     headlines: (c, ev) => { const r = club(c, String(ev.data.opp)).name; return { confiado: `«Vamos a ganar»: el míster sube la presión ante el ${r}`, prudente: `El míster elige la prudencia antes de medirse al ${r}`, provocar: `El míster lanza un dardo al ${r}`, prometer: 'El míster se compromete ante la junta: cuatro puntos en dos jornadas' }; },
     weight(c) {
       const f = nextFixture(c);
@@ -400,12 +473,16 @@ const DEFS: EventDef[] = [
       const q = s <= -2
         ? `¿Se siente cuestionado tras ${-s} derrotas seguidas? ¿Qué le dice a la afición antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}?`
         : s >= 3
-          ? `Llevan ${s} victorias seguidas. ¿Es ${userClub(c).name} candidato a algo más que «${objectiveText(c).toLowerCase()}»?`
-          : `El próximo rival es el ${opp.name}, ${oppPos}º en la tabla. ¿Qué partido espera?`;
+          ? `Llevan ${s} victorias seguidas. ¿Es ${userClub(c).name} candidato a algo más que «${lcFirst(objectiveText(c))}»?`
+          : vary(c, 'rueda_pregunta', [`El próximo rival es el ${opp.name}, ${oppPos}º en la tabla. ¿Qué partido espera?`, `¿Cómo ve al ${opp.name}, que llega ${oppPos}º?`, `El ${opp.name} es ${oppPos}º. ¿Es un partido trampa?`]);
       const pressing = c.stats.streak <= -1 || positionOf(c) > c.board.target;
       return {
-        kicker: 'Prensa · Previa', title: 'Rueda de prensa previa',
-        body: `Sala de prensa llena antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}. La pregunta que abre la comparecencia: «${q}»`,
+        kicker: 'Prensa · Previa',
+        ...vary(c, 'rueda_prensa', [
+          { title: 'Rueda de prensa previa', body: `Sala de prensa llena antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}. La pregunta que abre la comparecencia: «${q}»` },
+          { title: `Micrófonos antes del ${opp.name}`, body: `Antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}, la sala de prensa se llena. La primera pregunta no tarda: «${q}»` },
+          { title: 'La sala de prensa espera', body: `Cámaras, grabadoras y una pregunta incómoda antes de ${home ? 'recibir' : 'visitar'} al ${opp.name}: «${q}»` },
+        ]),
         data: { opp: opp.id, question: q },
         choices: [
           { id: 'confiado', label: 'Respuesta ambiciosa: «Vamos a ganar»', desc: 'Subes la presión... y la moral.', effects: [pos('Vestuario +5'), pos('Si ganas: afición +4'), neg('Si pierdes: junta y afición −4')] },
@@ -431,8 +508,12 @@ const DEFS: EventDef[] = [
     create(c, rng) {
       const p = rng.pick(squad(c).filter((x) => x.morale < 32 && x.personality !== 'leal'));
       return {
-        kicker: 'Vestuario · Conflicto', title: `${p.name} quiere marcharse`, playerId: p.id,
-        body: `${p.name} ha comunicado al club que no está contento (moral ${p.morale}/100) y pide salir. Su entorno asegura que no renovará si nada cambia, y su malestar empieza a notarse en los entrenamientos.`,
+        kicker: 'Vestuario · Conflicto', playerId: p.id,
+        ...vary(c, 'quiere_salir', [
+          { title: `${p.name} quiere marcharse`, body: `${p.name} ha comunicado al club que no está contento (moral ${p.morale}/100) y pide salir. Su entorno asegura que no renovará si nada cambia, y su malestar empieza a notarse en los entrenamientos.` },
+          { title: `${p.name} pide salir`, body: `${p.name} ha pedido una reunión para decirte que quiere irse (moral ${p.morale}/100). Su entorno insiste en que no renovará si nada cambia, y en los entrenamientos ya se le nota.` },
+          { title: `${p.name} da un portazo`, body: `El malestar de ${p.name} ya es público (moral ${p.morale}/100): quiere salir y su entorno avisa de que no renovará si nada cambia.` },
+        ]),
         data: { raise: roundMoney(p.wage * 1.25) },
         choices: [
           ...(!c.lineup.includes(p.id) ? [{ id: 'minutos', label: 'Prometerle protagonismo', desc: 'Titular en 2 de los próximos 3 partidos. Si no cumples, se irá peor de lo que vino.', effects: [promiseTag('Titular en 2 de las próximas 3 jornadas'), pos(`Moral +${trusted(c, 15)}${trustNote(c)}`)] }] : []),
@@ -463,8 +544,11 @@ const DEFS: EventDef[] = [
       const p = rng.pick(options);
       const matches = rng.int(3, 5);
       return {
-        kicker: 'Servicios médicos · Baja', title: `Lesión de ${p.name} en el entrenamiento`, playerId: p.id,
-        body: `${p.name} se ha retirado cojeando de la sesión de hoy. Los médicos estiman una baja de ${matches} partidos. Existe la opción de un tratamiento intensivo: caro y con riesgo de recaída.`,
+        kicker: 'Servicios médicos · Baja', playerId: p.id,
+        ...vary(c, 'lesion_entreno', [
+          { title: `Lesión de ${p.name} en el entrenamiento`, body: `${p.name} se ha retirado cojeando de la sesión de hoy. Los médicos estiman una baja de ${matches} partidos. Existe la opción de un tratamiento intensivo: caro y con riesgo de recaída.` },
+          { title: `${p.name}, tocado en la sesión`, body: `Mala noticia en la ciudad deportiva: ${p.name} se marcha cojeando. Los médicos hablan de ${matches} partidos fuera, aunque hay un tratamiento intensivo que lo acortaría: caro y con riesgo de recaída.` },
+        ]),
         data: { matches },
         choices: [
           { id: 'tratamiento', label: 'Tratamiento intensivo', desc: 'Volverá antes... si todo sale bien.', effects: [neg('−150 K€'), pos('Baja de 1 partido'), neg('30% de riesgo de recaída')] },
@@ -500,8 +584,11 @@ const DEFS: EventDef[] = [
       const amount = roundMoney(finances(c).sponsor * 0.25);
       const penalty = roundMoney(amount * 1.5);
       return {
-        kicker: 'Club · Patrocinio', title: 'Oferta de patrocinio con letra pequeña',
-        body: `Una cadena de supermercados quiere aparecer en la camiseta y adelanta ${fmtMoney(amount)}. La letra pequeña: si no cumples el objetivo de la junta, el club deberá devolver ${fmtMoney(penalty)}. También hay una propuesta para vender el nombre del estadio.`,
+        kicker: 'Club · Patrocinio',
+        ...vary(c, 'patrocinador', [
+          { title: 'Oferta de patrocinio con letra pequeña', body: `Una cadena de supermercados quiere aparecer en la camiseta y adelanta ${fmtMoney(amount)}. La letra pequeña: si no cumples el objetivo de la junta, el club deberá devolver ${fmtMoney(penalty)}. También hay una propuesta para vender el nombre del estadio.` },
+          { title: 'Un patrocinador con condiciones', body: `Una cadena de supermercados quiere su logo en la camiseta y adelanta ${fmtMoney(amount)}. Pero hay trampa: si no cumples el objetivo de la junta, el club devolverá ${fmtMoney(penalty)}. Sobre la mesa hay otra idea: vender el nombre del estadio.` },
+        ]),
         data: { amount, penalty },
         choices: [
           { id: 'aceptar', label: 'Aceptar con cláusula', desc: 'Dinero ahora, presión después.', effects: [pos(fmtMoney(amount, true)), neg(`−${fmtMoney(penalty)} si no cumples el objetivo`)] },
@@ -524,10 +611,13 @@ const DEFS: EventDef[] = [
     id: 'filtracion', news: 'vestuario', cooldown: 12,
     weight: (c) => (c.md >= 4 ? 0.5 : 0),
     headlines: () => ({ investigar: 'El míster busca al topo del vestuario', proteger: 'El míster cierra filas tras la filtración', desmentir: 'El míster desmiente la filtración ante la prensa' }),
-    create() {
+    create(c) {
       return {
-        kicker: 'Vestuario · Filtración', title: 'Tu charla táctica, en la portada de un diario',
-        body: 'La charla previa al último partido aparece palabra por palabra en la prensa: alineación, consignas y hasta tus reproches. Alguien del vestuario habla más de la cuenta.',
+        kicker: 'Vestuario · Filtración',
+        ...vary(c, 'filtracion', [
+          { title: 'Tu charla táctica, en la portada de un diario', body: 'La charla previa al último partido aparece palabra por palabra en la prensa: alineación, consignas y hasta tus reproches. Alguien del vestuario habla más de la cuenta.' },
+          { title: 'Un topo en el vestuario', body: 'Alineación, consignas y hasta tus broncas del descanso: la charla del último partido sale publicada palabra por palabra. Alguien de dentro está hablando.' },
+        ]),
         data: {},
         choices: [
           { id: 'investigar', label: 'Buscar al topo', desc: 'Móviles fuera y cero confianza hasta que aparezca.', effects: [neg('Vestuario −4'), pos('Junta +3')] },
@@ -551,8 +641,11 @@ const DEFS: EventDef[] = [
       const [a, b] = rng.shuffle(starters(c)).slice(0, 2);
       const fine = roundMoney(Math.max(20_000, (a.wage + b.wage) * 0.05));
       return {
-        kicker: 'Vestuario · Conflicto', title: `${a.name} y ${b.name} llegan a las manos`, playerId: a.id,
-        body: `Un balón dividido en el entrenamiento acaba en empujones y algo más entre ${a.name} y ${b.name}, dos titulares. El vestuario mira al banquillo antes del próximo partido.`,
+        kicker: 'Vestuario · Conflicto', playerId: a.id,
+        ...vary(c, 'pelea_entreno', [
+          { title: `${a.name} y ${b.name} llegan a las manos`, body: `Un balón dividido en el entrenamiento acaba en empujones y algo más entre ${a.name} y ${b.name}, dos titulares. El vestuario mira al banquillo antes del próximo partido.` },
+          { title: `Tangana entre ${a.name} y ${b.name}`, body: `Lo que empezó como una entrada fuerte termina con ${a.name} y ${b.name} separados por medio vestuario. Los dos son titulares y todos esperan a ver qué haces.` },
+        ]),
         data: { aId: a.id, bId: b.id, a: a.name, b: b.name, fine },
         choices: [
           { id: 'sancionar', label: 'Apartarlos un partido', desc: 'Disciplina por encima de todo, aunque cueste puntos.', effects: [neg('Ambos fuera 1 partido'), neg('Su moral −8'), pos('Junta +3')] },
@@ -588,8 +681,11 @@ const DEFS: EventDef[] = [
       if (!p) return null;
       const fine = roundMoney(Math.max(25_000, p.wage * 0.1));
       return {
-        kicker: 'Vestuario · Polémica', title: `${p.name}, cazado de fiesta tras la derrota`, playerId: p.id,
-        body: `Unas fotos de ${p.name} de madrugada en una discoteca, horas después de perder, corren por las redes. La grada está que arde y la prensa espera tu reacción.`,
+        kicker: 'Vestuario · Polémica', playerId: p.id,
+        ...vary(c, 'fiesta_nocturna', [
+          { title: `${p.name}, cazado de fiesta tras la derrota`, body: `Unas fotos de ${p.name} de madrugada en una discoteca, horas después de perder, corren por las redes. La grada está que arde y la prensa espera tu reacción.` },
+          { title: `Las fotos de ${p.name} que incendian la grada`, body: `Horas después de la derrota, ${p.name} aparece en las redes de madrugada en una discoteca. La afición pide explicaciones y la prensa espera tu reacción.` },
+        ]),
         data: { fine },
         choices: [
           { id: 'apartar', label: 'Apartarlo dos partidos', desc: 'Mensaje claro, aunque pierdas a tu mejor jugador.', effects: [neg('Fuera 2 partidos · su moral −15'), pos('Junta +4 · Afición +2')] },
@@ -620,8 +716,11 @@ const DEFS: EventDef[] = [
       const names = sick.map((p) => p.name).join(', ');
       const cost = 120_000;
       return {
-        kicker: 'Servicios médicos · Brote', title: 'Un virus tumba a medio vestuario',
-        body: `Una intoxicación en la concentración deja a ${names} con fiebre y sin fuerzas. Si juegan, lo harán a medio gas.`,
+        kicker: 'Servicios médicos · Brote',
+        ...vary(c, 'virus', [
+          { title: 'Un virus tumba a medio vestuario', body: `Una intoxicación en la concentración deja a ${names} con fiebre y sin fuerzas. Si juegan, lo harán a medio gas.` },
+          { title: 'Brote de fiebre en la concentración', body: `${names} pasan la noche con fiebre tras una intoxicación en la concentración. Si juegan, será a medio gas.` },
+        ]),
         data: { ids: sick.map((p) => p.id).join(','), names, cost },
         choices: [
           { id: 'aislar', label: 'Aislarlos y tratarlos', desc: 'Médicos extra y habitaciones separadas.', effects: [neg(`−${fmtMoney(cost)}`), pos('Llegan al 75% de físico')] },
@@ -653,8 +752,11 @@ const DEFS: EventDef[] = [
       const nt = steps[Math.max(0, steps.findIndex((x) => x >= c.board.target) - 1)];
       const harder = nt < c.board.target;
       return {
-        kicker: 'Junta directiva · Inversión', title: 'Un fondo de inversión llama a la puerta',
-        body: `Un fondo extranjero de origen poco claro ofrece ${fmtMoney(amount)} inmediatos a cambio de un asiento en el consejo. Sus condiciones: resultados ya.`,
+        kicker: 'Junta directiva · Inversión',
+        ...vary(c, 'fondo_inversor', [
+          { title: 'Un fondo de inversión llama a la puerta', body: `Un fondo extranjero de origen poco claro ofrece ${fmtMoney(amount)} inmediatos a cambio de un asiento en el consejo. Sus condiciones: resultados ya.` },
+          { title: 'Dinero extranjero para el club', body: `Un fondo extranjero, de origen poco claro, pone ${fmtMoney(amount)} sobre la mesa a cambio de un sillón en el consejo. Su única condición: resultados inmediatos.` },
+        ]),
         data: { amount, nt },
         choices: [
           { id: 'aceptar', label: 'Aceptar el dinero', desc: 'Caja llena hoy, palco más exigente mañana.', effects: [pos(fmtMoney(amount, true)), neg(harder ? `Objetivo: ${objOf(c, nt)}` : 'Junta −8')] },
@@ -680,8 +782,11 @@ const DEFS: EventDef[] = [
     create(c) {
       const cost = 80_000;
       return {
-        kicker: 'Afición · Grada', title: 'Huelga de animación en la grada',
-        body: `El grupo de animación anuncia silencio total en ${userClub(c).stadium}: ni bombos ni cánticos hasta que el club atienda sus peticiones.`,
+        kicker: 'Afición · Grada',
+        ...vary(c, 'ultras', [
+          { title: 'Huelga de animación en la grada', body: `El grupo de animación anuncia silencio total en ${userClub(c).stadium}: ni bombos ni cánticos hasta que el club atienda sus peticiones.` },
+          { title: `Silencio en ${userClub(c).stadium}`, body: `Las peñas anuncian que ${userClub(c).stadium} estará en silencio: sin bombos ni cánticos hasta que el club escuche sus peticiones.` },
+        ]),
         data: { cost },
         choices: [
           { id: 'dialogar', label: 'Reunirse con las peñas', desc: 'Pagar un local y abrir un canal de diálogo.', effects: [neg(`−${fmtMoney(cost)}`), pos('Afición +6')] },
@@ -705,8 +810,11 @@ const DEFS: EventDef[] = [
     create(c) {
       const amount = roundMoney(Math.max(150_000, finances(c).sponsor * 0.15));
       return {
-        kicker: 'Club · Patrocinio', title: 'El patrocinador quiere espectáculo',
-        body: `El patrocinador principal está harto de partidos sin ocasiones y amenaza con recortar ${fmtMoney(amount)} si el equipo no sale a por los partidos.`,
+        kicker: 'Club · Patrocinio',
+        ...vary(c, 'patrocinador_estilo', [
+          { title: 'El patrocinador quiere espectáculo', body: `El patrocinador principal está harto de partidos sin ocasiones y amenaza con recortar ${fmtMoney(amount)} si el equipo no sale a por los partidos.` },
+          { title: 'Ultimátum del patrocinador', body: `El patrocinador principal se queja de partidos sin ocasiones: si el equipo no sale a por los partidos, recortará ${fmtMoney(amount)}.` },
+        ]),
         data: { amount },
         choices: [
           { id: 'ofensivo', label: 'Jugar al ataque', desc: 'Estilo ofensivo y una prima del patrocinador.', effects: [neu('Táctica → Ofensivo'), pos(fmtMoney(amount * 0.5, true))] },
@@ -729,8 +837,11 @@ const DEFS: EventDef[] = [
       const region = rng.pick(['Sudamérica', 'África', 'las categorías regionales']);
       const cost = roundMoney(clamp(finances(c).budget * 0.06, 300_000, 2_500_000));
       return {
-        kicker: 'Mercado · Ojeador', title: `Tu ojeador jura haber visto una joya en ${region}`,
-        body: `Un juvenil de 18 años que, según tu ojeador, «tiene algo que no se enseña». Solo hay vídeos borrosos y su palabra. Piden ${fmtMoney(cost)} y no esperan.`,
+        kicker: 'Mercado · Ojeador',
+        ...vary(c, 'ojeador_joya', [
+          { title: `Tu ojeador jura haber visto una joya en ${region}`, body: `Un juvenil de 18 años que, según tu ojeador, «tiene algo que no se enseña». Solo hay vídeos borrosos y su palabra. Piden ${fmtMoney(cost)} y no esperan.` },
+          { title: `Una joya por descubrir en ${region}`, body: `Tu ojeador vuelve de ${region} convencido: un juvenil de 18 años que «tiene algo que no se enseña». No hay informes, solo vídeos borrosos. Piden ${fmtMoney(cost)} y hay prisa.` },
+        ]),
         data: { region, cost },
         choices: [
           { id: 'fichar', label: 'Ficharlo a ciegas', desc: 'Puede ser un crack… o un fiasco.', effects: [neg(`−${fmtMoney(cost)}`), neu('45%: gran potencial · 55%: no da el nivel')] },
@@ -763,8 +874,11 @@ const DEFS: EventDef[] = [
       const f = nextFixture(c)!;
       const opp = club(c, f.home === c.clubId ? f.away : f.home);
       return {
-        kicker: 'Prensa · Previa', title: `El técnico del ${opp.name} va a por ti`,
-        body: `«Su equipo juega a no perder y él vive de la suerte». El entrenador del ${opp.name} abre la semana con un ataque directo. Los micrófonos esperan tu respuesta.`,
+        kicker: 'Prensa · Previa',
+        ...vary(c, 'rival_ataca', [
+          { title: `El técnico del ${opp.name} va a por ti`, body: `«Su equipo juega a no perder y él vive de la suerte». El entrenador del ${opp.name} abre la semana con un ataque directo. Los micrófonos esperan tu respuesta.` },
+          { title: `Dardos desde el banquillo del ${opp.name}`, body: `«Juegan a no perder y viven de la suerte». Así abre la semana el entrenador del ${opp.name}. Los micrófonos te buscan para la réplica.` },
+        ]),
         data: { opp: opp.id },
         choices: [
           { id: 'entrar', label: 'Entrar al trapo', desc: 'Si ganas, serás un héroe. Si pierdes…', effects: [pos('Vestuario +4'), neu('Ganar: afición +4 · Perder: junta y afición −4')] },
@@ -789,8 +903,11 @@ const DEFS: EventDef[] = [
       const last = [...c.results].reverse().find((r) => !r.comp)!;
       const opp = club(c, last.home === c.clubId ? last.away : last.home);
       return {
-        kicker: 'Prensa · Polémica', title: `Polémica arbitral ante el ${opp.name}`,
-        body: 'Un penalti no pitado y un gol anulado por un fuera de juego milimétrico. Las imágenes dan la razón a tu equipo y el vestuario está indignado.',
+        kicker: 'Prensa · Polémica',
+        ...vary(c, 'arbitraje', [
+          { title: `Polémica arbitral ante el ${opp.name}`, body: 'Un penalti no pitado y un gol anulado por un fuera de juego milimétrico. Las imágenes dan la razón a tu equipo y el vestuario está indignado.' },
+          { title: 'El vestuario estalla con el arbitraje', body: `Un penalti clamoroso sin pitar y un gol anulado por centímetros ante el ${opp.name}. Las repeticiones os dan la razón y el vestuario echa humo.` },
+        ]),
         data: { opp: opp.id },
         choices: [
           { id: 'quejarse', label: 'Quejarse en público', desc: 'Defiendes a los tuyos. La federación puede multarte.', effects: [pos('Afición +5 · Vestuario +3'), neg('40%: multa y Junta −3')] },
@@ -817,19 +934,22 @@ const DEFS: EventDef[] = [
       const opp = club(c, f.home === c.clubId ? f.away : f.home);
       const interested = table(c).map((r) => r.clubId).find((id) => id !== c.clubId && id !== opp.id)!;
       return {
-        kicker: 'Junta directiva · Ética', title: 'Un intermediario ofrece un maletín',
-        body: `Un intermediario cercano al ${club(c, interested).name} ofrece una prima a tus jugadores si ganan al ${opp.name}. Dinero fácil y nadie lo sabría… en teoría.`,
+        kicker: 'Junta directiva · Ética',
+        ...vary(c, 'prima_terceros', [
+          { title: 'Un intermediario ofrece un maletín', body: `Un intermediario cercano al ${club(c, interested).name} ofrece una prima a tus jugadores si ganan al ${opp.name}. Dinero fácil y nadie lo sabría… en teoría.` },
+          { title: 'Un maletín ronda el vestuario', body: `Un intermediario del entorno del ${club(c, interested).name} ofrece una prima a tus jugadores si ganan al ${opp.name}. Dinero fácil y, en teoría, nadie lo sabrá.` },
+        ]),
         data: { opp: opp.id, interested },
         choices: [
-          { id: 'denunciar', label: 'Denunciarlo', desc: 'Lo pones en manos de la federación.', effects: [pos('Junta +5 · Afición +3')] },
-          { id: 'rechazar', label: 'Rechazarlo en privado', desc: 'Nadie se entera; algún jugador se queda con las ganas.', effects: [pos('Junta +1'), neg('Vestuario −2')] },
+          { id: 'denunciar', label: 'Denunciarlo', desc: 'Lo pones en manos de la federación. La plantilla se queda sin el dinero y en el foco.', effects: [pos('Junta +5 · Afición +3'), neg('Vestuario −5')] },
+          { id: 'rechazar', label: 'Rechazarlo en privado', desc: 'Nadie se entera; algún jugador se queda con las ganas.', effects: [pos('Junta +2'), neg('Vestuario −1')] },
           { id: 'aceptar', label: 'Hacer la vista gorda', desc: 'Jugadores motivados. Si sale a la luz, escándalo.', effects: [pos('Vestuario +6'), neg('35%: escándalo (Junta −12, Afición −8)')] },
         ],
       };
     },
     resolve(c, _ev, choice, rng) {
-      if (choice === 'denunciar') { board(c, 5); fans(c, 3); return 'La federación abre expediente. Tu nombre sale reforzado.'; }
-      if (choice === 'rechazar') { board(c, 1); moraleAll(c, -2); return 'El intermediario se marcha con el maletín. Algún jugador no lo entiende.'; }
+      if (choice === 'denunciar') { board(c, 5); fans(c, 3); moraleAll(c, -5); return 'La federación abre expediente. Tu nombre sale reforzado; en el vestuario hay caras largas.'; }
+      if (choice === 'rechazar') { board(c, 2); moraleAll(c, -1); return 'El intermediario se marcha con el maletín. Algún jugador no lo entiende.'; }
       moraleAll(c, 6);
       if (rng.chance(0.35)) { board(c, -12); fans(c, -8); return 'Un audio filtrado destapa el maletín. Escándalo mayúsculo.'; }
       return 'Nadie habla del tema. Por ahora.';
@@ -838,15 +958,18 @@ const DEFS: EventDef[] = [
 
   // ——— Copa y Europa ———
   {
-    id: 'rotacion_copa', news: 'vestuario', cooldown: 3,
+    id: 'rotacion_copa', news: 'vestuario', cooldown: 5,
     weight: (c) => (userCupTie(c) ? 1.1 : 0),
     headlines: (_c, ev) => ({ rotar: `El míster dosifica a sus titulares pensando en la ${ev.data.cup}`, todo: `Todo a la ${ev.data.cup}: el míster no se guarda nada` }),
     create(c) {
       const t = userCupTie(c)!;
       const rival = club(c, t.tie.home === c.clubId ? t.tie.away : t.tie.home);
       return {
-        kicker: `${t.cup.name} · ${t.round.name}`, title: `Eliminatoria ante el ${rival.name}: ¿dosificar o ir con todo?`,
-        body: `Entre semana se juega la ${t.round.name.toLowerCase()} de la ${t.cup.name} y el fin de semana vuelve la liga. El cuerpo técnico pide decidir ya cómo se reparten los esfuerzos.`,
+        kicker: `${t.cup.name} · ${t.round.name}`,
+        ...vary(c, 'rotacion_copa', [
+          { title: `Eliminatoria ante el ${rival.name}: ¿dosificar o ir con todo?`, body: `Entre semana se juega la ${t.round.name.toLowerCase()} de la ${t.cup.name} y el fin de semana vuelve la liga. El cuerpo técnico pide decidir ya cómo se reparten los esfuerzos.` },
+          { title: `El ${rival.name} y la liga: no hay piernas para todo`, body: `La ${t.round.name.toLowerCase()} de la ${t.cup.name} cae entre semana y el domingo hay liga. El cuerpo técnico necesita saber ya cómo repartir las fuerzas.` },
+        ]),
         data: { cup: t.cup.name, round: t.round.name },
         choices: [
           { id: 'rotar', label: 'Dosificar a los titulares', desc: 'Trabajo regenerativo toda la semana; la grada no quiere ver suplentes en liga.', effects: [pos('Titulares +8 de físico'), neg('Afición −4')] },
@@ -863,15 +986,18 @@ const DEFS: EventDef[] = [
     },
   },
   {
-    id: 'prima_ronda', news: 'vestuario', cooldown: 3,
+    id: 'prima_ronda', news: 'vestuario', cooldown: 6,
     weight: (c) => (userCupTie(c) && !c.mods.cupBonus ? 0.7 : 0),
     headlines: (_c, ev) => ({ prometer: `Prima especial si el equipo supera la ${String(ev.data.round).toLowerCase()} de la ${ev.data.cup}`, austeridad: 'El club descarta primas extra por la eliminatoria' }),
     create(c) {
       const t = userCupTie(c)!;
       const amount = roundMoney(clamp(finances(c).budget * 0.03, 150_000, 1_500_000));
       return {
-        kicker: `${t.cup.name} · ${t.round.name}`, title: 'Los capitanes piden una prima por pasar de ronda',
-        body: `Antes de la ${t.round.name.toLowerCase()} de la ${t.cup.name}, los capitanes piden ${fmtMoney(amount)} para la plantilla si el equipo pasa. Solo se paga si se gana.`,
+        kicker: `${t.cup.name} · ${t.round.name}`,
+        ...vary(c, 'prima_ronda', [
+          { title: 'Los capitanes piden una prima por pasar de ronda', body: `Antes de la ${t.round.name.toLowerCase()} de la ${t.cup.name}, los capitanes piden ${fmtMoney(amount)} para la plantilla si el equipo pasa. Solo se paga si se gana.` },
+          { title: `El vestuario pide prima para la ${t.cup.name}`, body: `Los capitanes llaman a tu puerta antes de la ${t.round.name.toLowerCase()}: quieren ${fmtMoney(amount)} para la plantilla si el equipo pasa. Solo se cobraría en caso de victoria.` },
+        ]),
         data: { amount, cup: t.cup.name, round: t.round.name },
         choices: [
           { id: 'prometer', label: 'Prometer la prima', desc: 'Motivación extra; solo pagas si pasáis.', effects: [pos('Vestuario +5'), neg(`−${fmtMoney(amount)} si pasáis`)] },
@@ -885,7 +1011,85 @@ const DEFS: EventDef[] = [
       return 'Sin primas extra. Algún veterano arruga el gesto.';
     },
   },
+
+  // ——— Dilema inventado por la IA (solo si hay alguno en la reserva) ———
+  {
+    id: 'dilema_ia', news: 'vestuario', cooldown: 3,
+    weight: (c) => (c.dilemmas?.length && !c.daily ? 1.4 : 0),
+    headlines: (_c, ev) => ({ a: String(ev.data.h0 ?? ''), b: String(ev.data.h1 ?? ''), c: String(ev.data.h2 ?? '') }),
+    create(c) {
+      const raw = c.dilemmas?.shift();
+      const d = raw && validateDilemma(raw, squad(c).map((p) => p.name));
+      if (!d || typeof d === 'string') return null;   // el jugador ya no está o la reserva llegó dañada
+      // El cromo del jugador solo si él es el protagonista o alguna opción le afecta; si no, retrato de quien lo plantea
+      const featured = d.role === 'jugador' || d.choices.some((ch) => ch.effects.some((k) => k.startsWith('jugador_')));
+      const p = d.player && featured ? squad(c).find((x) => x.name === d.player) : undefined;
+      const amount = dilemmaCash(c);
+      const data: Record<string, number | string> = { role: d.role, news: d.topic, amount };
+      d.choices.forEach((ch, i) => { data[`e${i}`] = ch.effects.join(','); data[`r${i}`] = ch.result; data[`h${i}`] = ch.headline; });
+      return {
+        kicker: `${TOPIC_LABEL[d.topic]} · Dilema`, title: d.title, body: d.body, playerId: p?.id, data,
+        choices: d.choices.map((ch, i) => ({ id: 'abc'[i], label: ch.label, desc: ch.desc, effects: ch.effects.map((k) => effectTag(k, amount, p?.name)) })),
+      };
+    },
+    check: (c, ev, choice) => {
+      const keys = dilemmaKeys(ev, choice);
+      if (keys.some((k) => k.startsWith('jugador_')) && !findP(c, ev.playerId)) return 'El jugador ya no está en el club';
+      return keys.includes('caja_menos') ? needCash(c, Number(ev.data.amount)) : null;
+    },
+    resolve(c, ev, choice) {
+      const p = findP(c, ev.playerId);
+      for (const k of dilemmaKeys(ev, choice)) applyEffect(c, k, Number(ev.data.amount), p);
+      return String(ev.data[`r${'abc'.indexOf(choice)}`] ?? 'Decisión tomada.');
+    },
+  },
 ];
+
+/** Chispas para variar los dilemas: con los mismos hechos el modelo tiende a contar siempre lo mismo. */
+const DILEMMA_SPARKS: [string, Dilemma['role']][] = [
+  ['un patrocinador local con una propuesta peculiar', 'patrocinador'],
+  ['una petición de la peña más antigua del club', 'aficionado'],
+  ['un problema en la ciudad deportiva o en el césped', 'director'],
+  ['un juvenil del filial que despierta interés fuera', 'director'],
+  ['una polémica en las redes sociales', 'periodista'],
+  ['el médico pide cuidar a un jugador cargado', 'medico'],
+  ['un veterano que piensa en su futuro', 'jugador'],
+  ['un diario pide una entrevista exclusiva', 'periodista'],
+  ['el presidente quiere un gesto con la ciudad', 'presidente'],
+  ['un conflicto de horarios o un viaje complicado', 'director'],
+  ['el cuerpo técnico propone una apuesta táctica arriesgada', 'director'],
+  ['un jugador con problemas fuera del campo', 'jugador'],
+  ['una tradición del club que alguien quiere cambiar', 'presidente'],
+  ['la grada pide más minutos para la cantera', 'aficionado'],
+  ['dos jugadores se disputan un rol en el campo', 'jugador'],
+  ['una propuesta para recortar gastos del día a día', 'presidente'],
+];
+
+/** Hechos para que la IA invente un dilema: el club por dentro, sus protagonistas y lo que ya ha pasado. */
+export function dilemmaFacts(c: Career) {
+  const me = userClub(c);
+  const xi = new Set(c.lineup);
+  const players = [...me.squad].sort((a, b) => Number(xi.has(b.id)) - Number(xi.has(a.id)) || b.ovr - a.ovr).slice(0, 9);
+  const [tema, protagonista] = DILEMMA_SPARKS[hashString(`${c.seed}:${c.season}:${c.md}:chispa`) % DILEMMA_SPARKS.length];
+  return {
+    pista: { tema, protagonista },
+    club: me.name, ciudad: me.city, estadio: me.stadium, division: DIVISION_TITLE[me.division],
+    posicion: hasPlayed(c) ? positionOf(c) : null, jornada: c.md, objetivo: objectiveText(c), racha: c.stats.streak,
+    ultimos: lastResults(c, 5).join(' '), junta: { confianza: Math.round(c.board.confidence), caracter: BOARD_TRAIT_LABEL[boardTrait(me.id)] },
+    aficion: Math.round(c.fans), vestuario: teamMorale(me.squad), palabra: Math.round(c.credibility), caja: fmtMoney(c.balance),
+    capitan: findP(c, me.captainId)?.name ?? null, idolo: findP(c, c.idolId)?.name ?? null, mister: c.manager,
+    jugadores: players.map((p) => ({ nombre: p.name, puesto: p.pos, edad: p.age, media: p.ovr, personalidad: p.personality, moral: p.morale, titular: xi.has(p.id) })),
+    recientes: c.news.slice(0, 8).map((n) => n.title),
+    memoria: memoryFacts(c),
+  };
+}
+
+/** Guarda un dilema de la IA en la reserva (como mucho dos) si es válido para esta plantilla. */
+export function queueDilemma(c: Career, raw: unknown): Career {
+  const d = validateDilemma(raw, userClub(c).squad.map((p) => p.name));
+  if (typeof d === 'string' || c.daily) return c;
+  return { ...c, dilemmas: [...(c.dilemmas ?? []), d].slice(-2) };
+}
 
 function youngCandidates(c: Career) {
   return squad(c).filter((p) => p.age <= 20 && p.pot >= p.ovr + 8 && !c.lineup.includes(p.id) && !p.out && p.season.apps < Math.max(1, c.md / 2));
@@ -902,19 +1106,22 @@ export function maybeTriggerEvent(c: Career, rng: Rng, chance = 0.6) {
     return d.weight(c) > 0;
   });
   if (!eligible.length) return;
-  const def = rng.weighted(eligible, (d) => d.weight(c));
+  // Lo que ya salió esta temporada tiene muchas menos papeletas: así rotan más situaciones
+  const seen = (id: string) => c.eventLog[id] !== undefined && Math.floor(c.eventLog[id] / 100) === c.season;
+  const def = rng.weighted(eligible, (d) => d.weight(c) * (seen(d.id) && d.id !== 'dilema_ia' ? 0.3 : 1));
   const draft = def.create(c, rng);
   if (!draft) return;
   const ev: GameEvent = { id: `e${abs(c)}-${def.id}`, def: def.id, season: c.season, md: c.md, ai: false, ...draft };
   c.events.push(ev);
   c.eventLog[def.id] = abs(c);
+  if (def.id === 'dilema_ia') { ev.ai = true; return; } // ya lo escribió la IA
   const player = draft.playerId ? findP(c, draft.playerId) : undefined;
   c.narratives.push({
     id: `r-${ev.id}`, kind: 'evento', target: 'event', targetId: ev.id,
     facts: {
       tipo: def.id, titular: ev.title, situacion: ev.body, club: userClub(c).name, mister: c.manager,
       jugador: player ? { nombre: player.name, edad: player.age, media: player.ovr, potencial: player.pot, personalidad: player.personality, moral: player.morale } : undefined,
-      opciones: ev.choices.map((x) => x.label),
+      opciones: ev.choices.map((x) => ({ nombre: x.label, detalle: x.desc, efectos: x.effects.map((e) => e.text) })),
       contexto: { posicion: positionOf(c), jornada: c.md - 1, racha: c.stats.streak, confianzaJunta: Math.round(c.board.confidence), caja: fmtMoney(c.balance) },
       memoria: memoryFacts(c),
     },
@@ -945,19 +1152,21 @@ export function resolveEvent(career: Career, eventId: string, choiceId: string):
   c.events = c.events.filter((e) => e.id !== eventId);
   c.narratives = c.narratives.filter((n) => n.targetId !== eventId);
   const tones = choice.effects.map((e) => e.tone);
-  const tone = tones.filter((t) => t === 'pos').length >= tones.filter((t) => t === 'neg').length ? 'pos' : 'neg';
-  addNews(c, def.news, { title, body: `${ev.body}\n\nDecisión del míster: ${choice.label}. ${outcome}` }, tone);
+  const tone: Tone = tones.filter((t) => t === 'pos').length >= tones.filter((t) => t === 'neg').length ? 'pos' : 'neg';
+  addNews(c, (typeof ev.data.news === 'string' ? ev.data.news : def.news) as NewsKind, { title, body: `${ev.body}\n\nDecisión del míster: ${choice.label}. ${outcome}` }, tone);
+  const weight = choice.effects.length + (choice.effects.some((e) => e.promise) ? 2 : 0);
+  c.seasonLog.decisions = [...(c.seasonLog.decisions ?? []), { md: ev.md, title, choice: choice.label, tone, weight }].slice(-12);
   c.seed = rng.state;
   return { career: c, outcome };
 }
 
-/** Para tests y desarrollo: fuerza un evento concreto. */
 /** Opciones que se pueden elegir ahora mismo (para bots, tests y simulaciones). */
 export const availableChoices = (c: Career, ev: GameEvent) => ev.choices.filter((ch) => !choiceBlocker(c, ev, ch.id));
 
 /** Para tests: ¿se cumplen ahora las condiciones de aparición de este evento? */
 export const eventEligible = (c: Career, id: string) => (DEFS.find((d) => d.id === id)?.weight(c) ?? 0) > 0;
 
+/** Para tests y desarrollo: fuerza un evento concreto (sin mirar si es elegible). */
 export function forceEvent(c: Career, id: string, rng: Rng) {
   const def = DEFS.find((d) => d.id === id)!;
   const draft = def.create(c, rng);

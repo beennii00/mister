@@ -5,7 +5,7 @@ import { userClub } from '../game/league';
 import { fmtMoney, squadRoles, teamMorale } from '../game/common';
 import { quickSalePrice, quickSell, renewContract, renewalTerms, sellBlocker } from '../game/transfers';
 import { playerBond, renewBlocker, stanceOf } from '../game/promises';
-import { potentialRange } from '../game/club';
+import { playerHonours, potentialRange } from '../game/club';
 import { BondNote } from './Palabra';
 import { Cromo } from './art';
 import type { Act } from '../App';
@@ -158,6 +158,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
   const noRenew = own ? renewBlocker(career, p) : null;
   const vow = own ? playerBond(career, p.id).promise : undefined;
   const breaksVow = vow?.kind === 'no_sell' || vow?.kind === 'playing_time';
+  const honours = playerHonours(career, p);
   return (
     <Modal onClose={onClose} labelledBy="ps-name">
       <div className="psheet">
@@ -166,7 +167,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           <div className="ps-id">
             <span className="kicker">{POSITION_LABEL[p.pos]} · {p.age} años</span>
             <h2 id="ps-name">{p.name}</h2>
-            <div className="ps-tags"><Nat code={p.nat} />{role && <Tag tone={ROLE_TONE[role] ?? 'neu'}>{role}</Tag>}{p.academy && <Tag tone="pos">Cantera</Tag>}<StatusIcons p={p} /></div>
+            <div className="ps-tags"><Nat code={p.nat} />{role && <Tag tone={ROLE_TONE[role] ?? 'neu'}>{role}</Tag>}{p.academy && <Tag tone="pos">Cantera</Tag>}{own && p.contract <= 1 && <Tag tone="neg">Último año</Tag>}<StatusIcons p={p} /></div>
           </div>
           <div className="ps-ovr">
             <Ovr value={p.ovr} size="lg" />
@@ -178,6 +179,11 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           <p>{pers.desc}</p>
         </div>
         {own && <BondNote career={career} playerId={p.id} />}
+        {honours.length > 0 && (
+          <ul className="ps-honours" aria-label="Hitos">
+            {honours.map((h) => <li key={h.label} className={h.gold ? 'gold' : ''}>{h.gold && <Icon name="trophy" size={12} />}{h.label}</li>)}
+          </ul>
+        )}
         <div className="ps-grid">
           <div><span>Forma</span><b><FormValue value={p.form} /></b><Meter value={p.form - 4} max={5.5} tone="auto" /></div>
           <div><span>Moral</span><b>{p.morale}</b><Meter value={p.morale} tone="auto" /></div>

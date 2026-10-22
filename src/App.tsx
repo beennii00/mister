@@ -1,14 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Career, HalftimeChange, MatchResult, Meta } from './game/types';
 import { createCareer, kickoffMatchday, resumeMatchday, simulateUntilDecision, type NewCareerOptions, type QuickSim } from './game/career';
 import { acceptJob, startNextSeason } from './game/season';
 import { retire } from './game/jobs';
-import { hasPlayed, positionLabel, positionOf, userClub } from './game/league';
+import { positionLabel, userClub } from './game/league';
 import { resolveEvent } from './game/events';
-import { ACHIEVEMENTS, newlyUnlocked } from './game/progression';
+import { ACHIEVEMENTS, careerEnd, careerRecord, newlyUnlocked, upsertCareer } from './game/progression';
+import { dailyOutcome, recordDailyResult, recordDailyStart } from './game/daily';
 import { REV_KEY, clearCareer, downloadSave, exportableSave, loadCareer, loadMeta, readRev, saveMeta, writeCareer, type LoadResult } from './game/save';
 import type { TxResult } from './game/transfers';
-import { useAiStatus, useNarratives } from './narrativeClient';
+import { useAiStatus, useDilemmaPool, useNarratives } from './narrativeClient';
 import { Onboarding } from './ui/Onboarding';
 import { Shell, type Screen } from './ui/Shell';
 import { Dashboard } from './ui/Dashboard';
@@ -18,11 +19,11 @@ import { Transfers } from './ui/Transfers';
 import { League } from './ui/League';
 import { News } from './ui/News';
 import { Achievements } from './ui/Achievements';
-import { Matchday } from './ui/Matchday';
+const Matchday = lazy(() => import('./ui/Matchday').then((m) => ({ default: m.Matchday })));
 import { EventModal, OutcomeModal } from './ui/EventModal';
-import { SeasonEnd } from './ui/SeasonEnd';
-import { GameOver } from './ui/GameOver';
-import { Unemployed } from './ui/Unemployed';
+const SeasonEnd = lazy(() => import('./ui/SeasonEnd').then((m) => ({ default: m.SeasonEnd })));
+const GameOver = lazy(() => import('./ui/GameOver').then((m) => ({ default: m.GameOver })));
+const Unemployed = lazy(() => import('./ui/Unemployed').then((m) => ({ default: m.Unemployed })));
 import { ClubPage } from './ui/ClubPage';
 import { Recovery } from './ui/Recovery';
 import { Modal, Icon } from './ui/kit';
@@ -69,6 +70,7 @@ export default function App() {
   }, [commit]);
 
   useNarratives(career, update, ai ? ai.ai : null);
+  useDilemmaPool(career, update, ai ? ai.ai : null);
 
   const notify: Notify = useCallback((text, tone = 'neu') => {
     const id = ++toastSeq;
@@ -108,14 +110,21 @@ export default function App() {
     if (!ids.length) return;
     ids.forEach((id) => toasted.current.add(id));
     const club = userClub(career).name;
-    setMeta((m) => ({ ...m, unlocked: { ...m.unlocked, ...Object.fromEntries(ids.map((id) => [id, { season: career.season, club, date: new Date().toISOString() }])) } }));
+    setMeta((m) => ({ ...m, unlocked: { ...m.unlocked, ...Object.fromEntries(ids.map((id) => [id, { season: career.season, club, date: new Date().toISOString(), career: career.id }])) } }));
     for (const id of ids) notify(`Logro desbloqueado: ${ACHIEVEMENTS.find((a) => a.id === id)!.name}`, 'gold');
   }, [career, meta, notify, matchOpen, quick]);
 
-  // Historial de carreras terminadas
+  // Reto del día: el primer resultado de la fecha queda registrado (los intentos siguientes no lo cambian)
   useEffect(() => {
-    if (career?.phase !== 'fired' || meta.careers.some((x) => x.id === career.id)) return;
-    setMeta((m) => ({ ...m, careers: [...m.careers, careerRecord(career, 'Destituido')] }));
+    const out = career && dailyOutcome(career);
+    if (!career?.dailyDate || !out?.done || career.dailyAttempt !== 1) return;
+    setMeta((m) => recordDailyResult(m, career.dailyDate!, out));
+  }, [career]);
+
+  // Historial de carreras terminadas (cese o retirada). Una carrera recuperada sustituye su ficha de «Abandonada».
+  useEffect(() => {
+    if (career?.phase !== 'fired' || meta.careers.some((x) => x.id === career.id && x.end !== 'Abandonada')) return;
+    setMeta((m) => upsertCareer(m, careerRecord(career, careerEnd(career))));
   }, [career, meta.careers]);
 
   useEffect(() => { if (career?.events.length === 0) setEventHidden(false); }, [career?.events.length]);
@@ -140,6 +149,7 @@ export default function App() {
   };
 
   const start = (o: NewCareerOptions) => {
+    if (o.daily && o.dailyDate && o.dailyScenario) setMeta((m) => recordDailyStart(m, o.dailyDate!, o.dailyScenario!));
     commit(createCareer(o));
     setScreen('inicio');
     notify('Contrato firmado. ¡Bienvenido, míster!', 'pos');
@@ -147,6 +157,8 @@ export default function App() {
 
   const adopt = (c: Career, msg: string) => {
     setProblem(null);
+    // Si vuelve una carrera abandonada, sigue en juego: fuera su ficha de «Abandonada» del historial
+    setMeta((m) => ({ ...m, careers: m.careers.filter((x) => !(x.id === c.id && x.end === 'Abandonada')) }));
     commit(c);
     setScreen('inicio');
     notify(msg, 'pos');
@@ -154,9 +166,7 @@ export default function App() {
 
   const abandon = () => {
     const cur = careerRef.current;
-    if (cur && cur.phase !== 'fired' && !meta.careers.some((x) => x.id === cur.id)) {
-      setMeta((m) => ({ ...m, careers: [...m.careers, careerRecord(cur, 'Abandonada')] }));
-    }
+    if (cur && cur.phase !== 'fired') setMeta((m) => upsertCareer(m, careerRecord(cur, 'Abandonada')));
     revRef.current = clearCareer(); // copia de seguridad + borrado explícito
     savedRef.current = null;
     commit(null);
@@ -267,7 +277,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <Suspense fallback={<div className="screen-loading" role="status">Cargando…</div>}>
       {base}
       {matchOpen && (
         <Matchday
@@ -312,13 +322,8 @@ export default function App() {
         </Modal>
       )}
       <Toasts toasts={toasts} />
-    </>
+    </Suspense>
   );
-}
-
-function careerRecord(c: Career, end: string) {
-  const positions = [...c.history.map((h) => h.position), ...(hasPlayed(c) ? [positionOf(c)] : [])];
-  return { id: c.id, manager: c.manager, club: userClub(c).name, seasons: c.season, best: positions.length ? Math.min(...positions) : 0, titles: c.stats.titles, end, date: new Date().toISOString() };
 }
 
 function Toasts({ toasts }: { toasts: Toast[] }) {

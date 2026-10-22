@@ -24,17 +24,24 @@ export function incomeFactor(c: Career): number {
 export const wageBill = (c: Career) => userClub(c).squad.reduce((s, p) => s + p.wage, 0);
 export const teamMorale = (squad: Player[]) => Math.round(squad.reduce((s, p) => s + p.morale, 0) / Math.max(1, squad.length));
 
+/** Suelo de la moral: el leal nunca se hunde del todo. */
+export const moraleFloor = (p: Pick<Player, 'personality'>) => (p.personality === 'leal' ? 30 : 5);
 export function moraleAll(c: Career, delta: number) {
-  for (const p of userClub(c).squad) p.morale = clamp(p.morale + delta, 5, 100);
+  for (const p of userClub(c).squad) p.morale = clamp(p.morale + delta, Math.min(p.morale, moraleFloor(p)), 100);
 }
 export function moraleOne(p: Player, delta: number) {
-  p.morale = clamp(p.morale + (p.personality === 'leal' && delta < 0 ? delta * 0.6 : delta), p.personality === 'leal' ? 30 : 5, 100);
+  p.morale = clamp(p.morale + (p.personality === 'leal' && delta < 0 ? delta * 0.6 : delta), Math.min(p.morale, moraleFloor(p)), 100);
 }
 export function board(c: Career, delta: number) {
   c.board.confidence = clamp(c.board.confidence + delta, 0, 100);
 }
 export function fans(c: Career, delta: number) {
   c.fans = clamp(c.fans + delta, 0, 100);
+}
+
+/** Foto de cómo empieza el curso (o la etapa en un club nuevo): sirve para contar luego cómo ha cambiado. */
+export function markSeasonStart(c: Career) {
+  c.seasonLog.start = { board: Math.round(c.board.confidence), fans: Math.round(c.fans), morale: teamMorale(userClub(c).squad), balance: c.balance, md: c.md };
 }
 
 export function money(c: Career, amount: number, label: string) {
@@ -49,7 +56,7 @@ export function addNews(
   c: Career, kind: NewsKind, text: Text, tone: Tone,
   ai?: { kind: NarrativeRequest['kind']; facts: Record<string, unknown> },
 ): NewsItem {
-  const item: NewsItem = { id: `n${c.season}-${c.md}-${Date.now().toString(36)}${(newsSeq++).toString(36)}`, season: c.season, md: c.md, kind, title: text.title, body: text.body, quote: text.quote, tone, ai: false };
+  const item: NewsItem = { id: `n${c.season}-${c.md}-${Date.now().toString(36)}${(newsSeq++).toString(36)}`, season: c.season, md: c.md, kind, title: text.title, body: text.body, quote: text.quote, tone, ai: false, clubId: c.clubId };
   c.news.unshift(item);
   if (c.news.length > 80) c.news.length = 80;
   if (ai) c.narratives.push({ id: `r-${item.id}`, kind: ai.kind, target: 'news', targetId: item.id, facts: ai.facts });

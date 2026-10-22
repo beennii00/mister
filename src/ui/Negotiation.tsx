@@ -5,12 +5,13 @@ import type { Career, MarketPlayer } from '../game/types';
 import { roundMoney } from '../game/data';
 import { userClub } from '../game/league';
 import { fmtMoney, wageBill } from '../game/common';
-import { COUNTER, HAGGLE_DISCOUNT, HAGGLE_PENALTY, MAX_SQUAD, acceptOffer, buyPlayer, counterAmount, counterChance, counterOffer, haggleChance, rejectOffer, sellBlocker, signingYears, type CounterKind } from '../game/transfers';
+import { COUNTER, COUNTER_WALK, HAGGLE_DISCOUNT, HAGGLE_PENALTY, MAX_SQUAD, acceptOffer, buyPlayer, counterAmount, counterChance, counterOffer, haggleChance, rejectOffer, sellBlocker, signingYears, type CounterKind } from '../game/transfers';
 import { playerValue } from '../game/data';
 import type { Offer, Player } from '../game/types';
 import type { Act } from '../App';
 import { Cromo, Portrait, hashSeed, identityFor, kitOf } from './art';
 import { Icon, Meter, Modal } from './kit';
+import { reducedMotion } from './prefs';
 
 type Phase =
   | { step: 'mesa' }
@@ -23,7 +24,7 @@ const LINES = {
   rota: ['«Con todo respeto, eso es una falta de respeto. Ahora cuesta más.»', '«El {club} no está para regateos. Si lo quiere, pagará más.»', '«Hemos terminado de rebajar. La próxima oferta, a precio completo.»'],
   imposible: ['«Vuelva cuando tenga la operación cerrada en su club.»'],
 };
-const reduced = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const reduced = () => typeof window !== 'undefined' && reducedMotion();
 
 export function Negotiation({ career, playerId, act, onClose }: { career: Career; playerId: string; act: Act; onClose: () => void }) {
   const [phase, setPhase] = useState<Phase>({ step: 'mesa' });
@@ -233,7 +234,7 @@ export function SaleNegotiation({ career, offerId, act, onClose }: { career: Car
           <p className="small">
             {o.hardened
               ? 'Ya no mejora su oferta: solo queda aceptarla o rechazarla.'
-              : `Si pides un ${Math.round(COUNTER.modesta * 100)}% más, lo acepta ${Math.round(chance * 100)} de cada 100 veces; si no, se planta en su cifra. Si pides un ${Math.round(COUNTER.ambiciosa * 100)}% más, ${Math.round(counterChance(career, o, 'ambiciosa') * 100)} de cada 100; si no, retira la oferta.`}
+              : `Si pides un ${Math.round(COUNTER.modesta * 100)}% más, lo acepta ${Math.round(chance * 100)} de cada 100 veces; si no, ${Math.round(COUNTER_WALK.modesta * 100)} de cada 100 se levanta de la mesa y el resto se planta en su cifra. Si pides un ${Math.round(COUNTER.ambiciosa * 100)}% más, ${Math.round(counterChance(career, o, 'ambiciosa') * 100)} de cada 100; si no, retira la oferta.`}
           </p>
         </div>
 

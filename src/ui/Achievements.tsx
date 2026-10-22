@@ -1,5 +1,6 @@
 import type { Career, Meta } from '../game/types';
 import { club as clubOf } from '../game/league';
+import { DIVISION_NAME } from '../game/data';
 import { ACHIEVEMENTS, CHALLENGES, PERKS, legacyEarned, legacyPoints } from '../game/progression';
 import { objectiveLabel } from '../game/league';
 import type { Notify } from '../App';
@@ -97,7 +98,7 @@ export function Achievements({ career, meta, setMeta, notify }: { career: Career
             {career.history.map((h) => (
               <tr key={h.season}>
                 <td>{seasonLabel(h.year)}</td>
-                <td>{clubOf(career, career.clubId).name}</td>
+                <td>{h.club ?? clubOf(career, h.clubId ?? career.clubId).name}</td>
                 <td className="num"><b>{h.position}º</b></td>
                 <td><Tag tone={h.met ? 'pos' : 'neg'}>{objectiveLabel(h.target, h.division ?? 1)} · {h.met ? 'cumplido' : 'fallado'}</Tag></td>
                 <td className="num">{((h.prize + h.bonus) / 1e6).toLocaleString('es-ES', { maximumFractionDigits: 1 })} M€</td>
@@ -112,7 +113,7 @@ export function Achievements({ career, meta, setMeta, notify }: { career: Career
               <thead><tr><th>Míster</th><th>Club</th><th className="num">Temporadas</th><th className="num">Mejor puesto</th><th className="num">Títulos</th><th>Final</th></tr></thead>
               <tbody>
                 {[...meta.careers].reverse().map((r) => (
-                  <tr key={r.id}><td>{r.manager}</td><td>{r.club}</td><td className="num">{r.seasons}</td><td className="num">{r.best}º</td><td className="num">{r.titles}</td><td className="muted">{r.end}</td></tr>
+                  <tr key={r.id}><td>{r.manager}</td><td>{r.club}</td><td className="num">{r.seasons}</td><td className="num">{r.best ? `${r.best}º${r.bestDiv ? ` · ${DIVISION_NAME[r.bestDiv]}` : ''}` : '—'}</td><td className="num">{r.titles}</td><td className="muted">{r.end}</td></tr>
                 ))}
               </tbody>
             </table>

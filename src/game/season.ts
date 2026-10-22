@@ -1,17 +1,17 @@
 // Cierre de temporada y transición a la siguiente.
-import type { Career, Division, Player, Position, SeasonSummary } from './types';
+import type { Career, Division, Player, Position, SeasonDecision, SeasonSummary } from './types';
 import { DIFFICULTY, DIVISION_NAME, POSITION_LABEL, boardTrait, emptySeason, makePlayer, assignNumbers, profile, roundMoney } from './data';
-import { DIVISIONS, OBJ_STEPS, club, divisionClubs, objectiveText, seasonFixtures, table, userClub, userDivision } from './league';
+import { DIVISIONS, OBJ_STEPS, club, divisionClubs, lcFirst, objectiveText, seasonFixtures, table, userClub, userDivision } from './league';
 import { hasFacility, pickIdol, progressFacilities } from './club';
 import { autoRenewIds, meritOffer, sack, sackLine, switchClub } from './jobs';
 import { createCups, cupRun } from './cups';
 import { clubStrength } from './team';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, finances, fmtMoney, money } from './common';
+import { addNews, board, ensureLineup, fans, finances, fmtMoney, markSeasonStart, money } from './common';
 import { seasonStoryText } from './narrative';
 import { generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
 import { newChallenges } from './progression';
-import { closeSeasonPromises, memoryFacts, renewBlocker, stanceOf } from './promises';
+import { closeSeasonPromises, memoryFacts, remember, renewBlocker, stanceOf } from './promises';
 
 export const PRIZES = [12, 9, 7, 5.5, 4.5, 3.5, 3, 2.5, 2, 1.5].map((m) => m * 1_000_000);
 /** Los premios por posición bajan mucho con cada escalón. */
@@ -105,6 +105,7 @@ export function finishSeason(c: Career, rng: Rng) {
     bestPlayer: best ? { name: best.name, avg: Math.round((best.season.ratingSum / best.season.apps) * 100) / 100 } : undefined,
     breakout: breakout ? { name: breakout.name, from: breakout.from, to: breakout.to, age: breakout.age } : undefined,
     champion: tbl[0].clubId, relegated, promoted, down2, up3, division: div, clubId: c.clubId, club: me.name, cupRuns, boardDelta, changes,
+    decisions: keyDecisions(c.seasonLog.decisions ?? []),
     story: { id: `t${c.season}`, title: story.title, body: story.body, ai: false },
   };
   c.pendingSeason = summary;
@@ -115,6 +116,10 @@ export function finishSeason(c: Career, rng: Rng) {
   addNews(c, 'temporada', story, met ? 'pos' : 'neg');
 
   const above = DIVISION_NAME[(div - 1) as Division], below = DIVISION_NAME[(div + 1) as Division];
+  const hito = (text: string, tone: 'pos' | 'neg') => remember(c, { subjectId: 'aficion', subjectName: `la afición del ${me.name}`, tone, kind: 'hito', clubId: me.id, weight: 3, text });
+  if (pos === 1) hito(`${c.manager} ganó la ${DIVISION_NAME[div]} con el ${me.name} en la temporada ${c.season}.`, 'pos');
+  else if (up) hito(`${c.manager} subió al ${me.name} a ${above} en la temporada ${c.season}.`, 'pos');
+  if (down) hito(`El ${me.name} bajó a ${below} con ${c.manager} en la temporada ${c.season}.`, 'neg');
   if (up) {
     c.stats.promotions++;
     board(c, 12);
@@ -122,10 +127,13 @@ export function finishSeason(c: Career, rng: Rng) {
     addNews(c, 'temporada', { title: `¡${me.name} sube a ${above}!`, body: `${me.name} termina ${pos}º en ${DIVISION_NAME[div]} y certifica el ascenso. La ciudad se echa a la calle y la junta ya piensa en ${above}.` }, 'pos');
   }
   // Bajar ya no es el despido automático: la junta decide según la confianza que le queda.
-  // En el fondo de Tercera, en cambio, el cese es directo.
-  if (down) board(c, -10);
-  if (bottomOfTercera) {
+  // En el fondo de Tercera el cese es directo, salvo en el primer año con el club: entonces se trata como un descenso.
+  const graceYear = bottomOfTercera && firstSeasonWithClub(c);
+  if (down || graceYear) board(c, -10);
+  if (bottomOfTercera && !graceYear) {
     sack(c, `${me.name} acaba en el fondo de Tercera. La junta te cesa.`, rng);
+  } else if (graceYear && c.board.confidence < sackLine(c)) {
+    sack(c, `${me.name} acaba en el fondo de Tercera y la junta ya no confía en ti (confianza ${Math.round(c.board.confidence)}/100).`, rng);
   } else if (down && c.board.confidence < sackLine(c)) {
     sack(c, `${me.name} ha descendido a ${below}. La junta prescinde de tus servicios.`, rng);
   } else if (c.board.confidence < sackLine(c)) {
@@ -133,14 +141,32 @@ export function finishSeason(c: Career, rng: Rng) {
   } else {
     c.phase = 'season_end';
     c.jobOffers = [];
+    if (graceYear) addNews(c, 'junta', { title: `${me.name} acaba en el fondo de Tercera, pero la junta da otra oportunidad a ${c.manager}`, body: `Primer año de proyecto y última plaza: el consejo traga saliva y mantiene al míster. Si el curso que viene vuelve a acabar en los dos últimos puestos, no habrá más paciencia.` }, 'neg');
     if (down) addNews(c, 'junta', { title: `${me.name} baja a ${below}, pero la junta mantiene a ${c.manager}`, body: `El descenso duele, pero el consejo confía en el proyecto. Objetivo para el próximo curso: volver a ${DIVISION_NAME[div]} cuanto antes.` }, 'neg');
     // Una gran temporada atrae miradas: puede llegar una oferta tentadora de un club superior
-    if (pos === 1 || up || pos <= c.board.target - 2) {
+    if ((pos === 1 || up || pos <= c.board.target - 2) && c.balance >= 0) {
       const offer = meritOffer(c, rng, (up ? div - 1 : div) as Division);
       if (offer) c.jobOffers = [offer];
     }
   }
 }
+
+/**
+ * Confianza de la junta al empezar el curso. Las buenas temporadas conservan su crédito (hasta 85); tras una mala, la junta
+ * solo recupera una cuarta parte de lo perdido hasta 60, con un suelo de diez puntos sobre la línea de corte.
+ * Antes se subía siempre a 45: una temporada desastrosa no tenía consecuencias en la siguiente.
+ */
+export function seasonStartConfidence(confidence: number, line: number): number {
+  if (confidence >= 60) return Math.min(85, confidence);
+  return Math.round(Math.max(line + 10, confidence + (60 - confidence) * 0.25));
+}
+
+/** Las decisiones que marcaron el curso: las de más consecuencias (a igualdad, las más recientes), en orden cronológico. */
+export const keyDecisions = (list: SeasonDecision[], n = 4) =>
+  [...list].sort((a, b) => b.weight - a.weight || b.md - a.md).slice(0, n).sort((a, b) => a.md - b.md);
+
+/** ¿Es la primera temporada del míster en este club? (las temporadas cerradas con él están en el historial) */
+export const firstSeasonWithClub = (c: Career) => !c.history.some((h) => h.clubId === c.clubId);
 
 /** Probabilidad de retirarse al empezar la temporada con esta edad (ya cumplida). */
 export const retireChance = (age: number) => (age >= 34 ? Math.min(1, (age - 33) * 0.25) : 0);
@@ -332,10 +358,11 @@ export function startNextSeason(career: Career, renewIds: string[], newClubId?: 
   c.fixtures = seasonFixtures(c.clubs, rng, c.season);
   c.board.target = nextObjective(c);
   c.board.originalTarget = c.board.target;
-  c.board.confidence = clamp(c.board.confidence, 45, 85);
+  c.board.confidence = seasonStartConfidence(c.board.confidence, sackLine(c));
   c.mods = { ...c.mods, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, cupBonus: 0 };
   c.seasonLog = { beatLeader: 0, boldPress: 0 };
   c.events = [];
+  c.dilemmas = [];  // escritos con el contexto de la temporada que acaba (racha, puesto, rivales)
   c.offers = [];
   c.challenges = newChallenges(c, rng);
   c.market = generateMarket(c, rng);
@@ -343,9 +370,10 @@ export function startNextSeason(career: Career, renewIds: string[], newClubId?: 
   const star = [...me.squad].sort((a, b) => b.ovr - a.ovr)[0];
   if (star) maybeIncomingOffer(c, rng, true, star.id, rng.float(1.1, 1.4));
   ensureLineup(c);
+  markSeasonStart(c);
   addNews(c, 'junta', {
     title: `Temporada ${c.year}/${String((c.year + 1) % 100).padStart(2, '0')}: la junta fija el objetivo`,
-    body: `Nuevo curso, nuevas exigencias. El consejo de ${me.name} pide a ${c.manager}: ${objectiveText(c).toLowerCase()}. Caja disponible: ${fmtMoney(c.balance)}. Confianza de la junta: ${Math.round(c.board.confidence)}/100.`,
+    body: `Nuevo curso, nuevas exigencias. El consejo de ${me.name} pide a ${c.manager}: ${lcFirst(objectiveText(c))}. Caja disponible: ${fmtMoney(c.balance)}. Confianza de la junta: ${Math.round(c.board.confidence)}/100.`,
   }, 'neu', { kind: 'noticia', facts: { tema: 'mensaje de la junta al inicio de temporada', club: me.name, mister: c.manager, objetivo: objectiveText(c), caja: fmtMoney(c.balance), confianzaJunta: Math.round(c.board.confidence), temporadaAnterior: c.history.at(-1) && { posicion: c.history.at(-1)!.position, cumplido: c.history.at(-1)!.met } } });
   c.seed = rng.state;
   return c;

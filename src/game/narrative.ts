@@ -1,6 +1,7 @@
 // Narrativa local (sin IA): plantillas contextuales que reciben los MISMOS hechos
 // estructurados que se envían al proveedor de IA. Si la IA falla, esto es lo que se ve.
 import type { Rng } from './rng';
+import { lcFirst } from './league';
 
 export interface Text { title: string; body: string; quote?: { text: string; by: string } }
 
@@ -18,6 +19,7 @@ export interface MatchFacts {
   joyaGoleadora?: { jugador: string; edad: number; golesTemporada: number };
   confianzaJunta: number; animo: Mood;
   palabra?: MemoryFacts;
+  reencuentro?: string;      // el rival es un club del pasado del míster
 }
 
 /** Memoria de la carrera que reciben la IA y las plantillas locales (ver promises.ts → memoryFacts). */
@@ -25,7 +27,7 @@ export interface MemoryFacts {
   credibilidad: number;
   promesasActivas: { compromiso: string; protagonista: string; progreso: string; quedanJornadas: number }[];
   promesasRecientes: { compromiso: string; protagonista: string; estado: 'cumplida' | 'incumplida' }[];
-  recuerdos: { quien: string; recuerdo: string }[];
+  recuerdos: { quien: string; recuerdo: string; temporada?: number; tipo?: string }[];
 }
 
 /** Una frase de crónica que recuerda la palabra del míster, si hay algo que recordar. */
@@ -75,10 +77,10 @@ export function matchReport(f: MatchFacts, rng: Rng): Text {
     : `${first.jugador} abrió el marcador en el ${fmtMin(first.minuto)}${first.penalti ? ' desde el punto de penalti' : first.asistencia ? ` tras un pase de ${first.asistencia}` : ''}${f.goles.length > 1 ? `. Después llegaron los tantos de ${f.goles.slice(1).map((g) => `${g.jugador} (${fmtMin(g.minuto)})`).join(', ')}` : ''}. Resultado final: ${f.marcador}.`;
   const p2 = `${f.club} tuvo el ${f.posesion}% del balón y remató ${f.tiros} veces (${f.xg.toFixed(2)} xG) por ${f.tirosRival} del rival. ${f.mvp.jugador} fue el mejor sobre el césped, con un ${f.mvp.nota.toFixed(1)}.${f.expulsados.length ? ` La expulsión de ${f.expulsados.join(' y ')} condicionó el guion.` : ''}${f.joyaGoleadora ? ` Y ojo a ${f.joyaGoleadora.jugador}: con ${f.joyaGoleadora.edad} años ya suma ${f.joyaGoleadora.golesTemporada} goles esta temporada.` : ''}`;
   const ctx: Record<Mood, string[]> = {
-    euforia: [`La grada ya canta el nombre de ${f.mister}. ${f.club} es ${ordinal(f.posicion)} tras ${f.jornada} jornadas y el objetivo (${f.objetivo.toLowerCase()}) parece hasta corto.`, `${f.club} vuela: ${ordinal(f.posicion)} en la tabla y una afición que vuelve a soñar.`],
-    positivo: [`Con este resultado, ${f.club} es ${ordinal(f.posicion)} tras ${f.jornada} jornadas, en línea con el objetivo: ${f.objetivo.toLowerCase()}.`, `${f.club} ocupa la ${ordinal(f.posicion)} plaza y el proyecto de ${f.mister} sigue creciendo.`],
+    euforia: [`La grada ya canta el nombre de ${f.mister}. ${f.club} es ${ordinal(f.posicion)} tras ${f.jornada} jornadas y el objetivo (${lcFirst(f.objetivo)}) parece hasta corto.`, `${f.club} vuela: ${ordinal(f.posicion)} en la tabla y una afición que vuelve a soñar.`],
+    positivo: [`Con este resultado, ${f.club} es ${ordinal(f.posicion)} tras ${f.jornada} jornadas, en línea con el objetivo: ${lcFirst(f.objetivo)}.`, `${f.club} ocupa la ${ordinal(f.posicion)} plaza y el proyecto de ${f.mister} sigue creciendo.`],
     neutral: [`${f.club} es ${ordinal(f.posicion)} tras ${f.jornada} jornadas. Quedan ${f.totalJornadas - f.jornada} finales por delante.`, `La tabla sitúa a ${f.club} en la ${ordinal(f.posicion)} posición. Ni euforia ni drama.`],
-    critico: [`${f.club} cae a la ${ordinal(f.posicion)} posición y el objetivo (${f.objetivo.toLowerCase()}) empieza a alejarse. Las primeras dudas sobre ${f.mister} ya se escuchan en la grada.`, `Momento delicado: ${ordinal(f.posicion)} en la tabla y una afición que pide explicaciones.`],
+    critico: [`${f.club} cae a la ${ordinal(f.posicion)} posición y el objetivo (${lcFirst(f.objetivo)}) empieza a alejarse. Las primeras dudas sobre ${f.mister} ya se escuchan en la grada.`, `Momento delicado: ${ordinal(f.posicion)} en la tabla y una afición que pide explicaciones.`],
     crisis: [`La situación es crítica: ${f.club} es ${ordinal(f.posicion)} y la confianza de la junta en ${f.mister} está bajo mínimos. El palco ya no disimula su malestar.`, `Crisis abierta. ${f.club} es ${ordinal(f.posicion)}, lejos del objetivo, y el banquillo de ${f.mister} tiembla.`],
   };
   const quotes = won
@@ -88,7 +90,7 @@ export function matchReport(f: MatchFacts, rng: Rng): Text {
         ? ['Asumo la responsabilidad. Nadie está más dolido que este vestuario.', 'No busco excusas. Hay que dar la cara y levantarse ya.']
         : ['Hoy no ha salido. Toca analizar, corregir y volver a competir.', 'Duele, pero la temporada es larga. Aprenderemos de esto.']
       : ['Un punto que sabe a poco, pero seguimos sumando.', 'Partido igualado. Nos vamos con la sensación de que pudimos ganar.'];
-  const p3 = [rng.pick(ctx[f.animo]), palabraLine(f.palabra, f.mister)].filter(Boolean).join(' ');
+  const p3 = [f.reencuentro ?? '', rng.pick(ctx[f.animo]), palabraLine(f.palabra, f.mister)].filter(Boolean).join(' ');
   return { title: rng.pick(titles), body: [p1, p2, p3].join('\n\n'), quote: { text: rng.pick(quotes), by: f.mister } };
 }
 
@@ -143,7 +145,7 @@ export function seasonStoryText(f: {
     ? `${f.club}, campeón de liga`
     : f.cumplido ? rng.pick([`Misión cumplida para ${f.club}`, `${f.club} cierra una temporada para recordar`]) : rng.pick([`${f.club} suspende: temporada por debajo de lo exigido`, `Un curso para olvidar en ${f.club}`]);
   const body = [
-    `${f.club} termina la temporada ${f.temporada} en la ${ordinal(f.posicion)} posición con ${f.puntos} puntos. El objetivo era ${f.objetivo.toLowerCase()}: ${f.cumplido ? 'cumplido' : 'no cumplido'}. El título fue para ${f.campeon}.`,
+    `${f.club} termina la temporada ${f.temporada} en la ${ordinal(f.posicion)} posición con ${f.puntos} puntos. El objetivo era ${lcFirst(f.objetivo)}: ${f.cumplido ? 'cumplido' : 'no cumplido'}. El título fue para ${f.campeon}.`,
     f.maximoGoleador ? `${f.maximoGoleador} fue el máximo goleador del equipo con ${f.golesGoleador} tantos${f.revelacion ? `, y ${f.revelacion} se destapó como la gran revelación del curso` : ''}.` : '',
     `El club ingresa ${f.premio} en premios. ${f.cumplido ? `La junta renueva su confianza en ${f.mister}.` : `La junta exige a ${f.mister} una reacción inmediata.`}`,
   ].filter(Boolean);

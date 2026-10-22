@@ -17,17 +17,23 @@ const CAST: Record<string, { role: NpcRole; who: string }> = {
 };
 const PLAYER_ROLE: Record<string, string> = {
   capitan_queja: 'Capitán', canterano_minutos: 'Canterano', joven_explota: 'Promesa', quiere_salir: 'Descontento',
-  oferta_estrella: 'Pretendido', lesion_entreno: 'Lesionado',
+  oferta_estrella: 'Pretendido', lesion_entreno: 'Lesionado', dilema_ia: 'Protagonista',
+};
+/** En los dilemas de la IA, quién plantea el asunto lo decide ella (dentro de los retratos del juego). */
+const DILEMMA_CAST: Record<string, { role: NpcRole; who: string }> = {
+  presidente: { role: 'presidente', who: 'El presidente' }, director: { role: 'director', who: 'La dirección deportiva' },
+  periodista: { role: 'periodista', who: 'La prensa local' }, aficionado: { role: 'aficionado', who: 'La grada' },
+  patrocinador: { role: 'patrocinador', who: 'El patrocinador' }, medico: { role: 'medico', who: 'Los servicios médicos' },
 };
 const MARK = { pos: '▲', neg: '▼', neu: '•' } as const;
 const SR = { pos: 'A favor: ', neg: 'En contra: ', neu: '' } as const;
 
 export function EventModal({ career, event, onChoose, onLater }: { career: Career; event: GameEvent; onChoose: (choiceId: string) => void; onLater: () => void }) {
-  // El texto queda fijado al abrir: si la versión de la IA llega después, no cambia mientras se lee.
-  const [text] = useState(() => ({ title: event.title, body: event.body, ai: event.ai }));
+  // El texto (opciones incluidas) queda fijado al abrir: si la versión de la IA llega después, no cambia mientras se lee.
+  const [text] = useState(() => ({ title: event.title, body: event.body, ai: event.ai, choices: event.choices.map((ch) => ({ label: ch.label, desc: ch.desc })) }));
   const me = userClub(career);
   const player = event.playerId ? me.squad.find((p) => p.id === event.playerId) : undefined;
-  const cast = CAST[event.def] ?? { role: 'director' as NpcRole, who: 'La dirección deportiva' };
+  const cast = (event.def === 'dilema_ia' ? DILEMMA_CAST[String(event.data.role)] : CAST[event.def]) ?? { role: 'director' as NpcRole, who: 'La dirección deportiva' };
   const [place, topic] = event.kicker.split(' · ');
 
   return (
@@ -59,8 +65,8 @@ export function EventModal({ career, event, onChoose, onLater }: { career: Caree
                   <button className="option" disabled={!!blocker} onClick={() => onChoose(ch.id)}>
                     <span className="opt-key" aria-hidden="true">{'ABCD'[i]}</span>
                     <span className="opt-main">
-                      <b className="opt-label">{ch.label}</b>
-                      <span className="opt-desc">{ch.desc}</span>
+                      <b className="opt-label">{text.choices[i]?.label ?? ch.label}</b>
+                      <span className="opt-desc">{text.choices[i]?.desc ?? ch.desc}</span>
                       <span className="opt-notes">
                         {ch.effects.map((e, k) => e.promise
                           ? <span key={k} className="note note-promise"><i aria-hidden="true">✎</i>{e.text}</span>

@@ -16,8 +16,10 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import './styles.css';
 import './scoreboard.css';
 import App from './App';
+import { applyPrefs } from './ui/prefs';
 import { ErrorBoundary } from './ui/ErrorBoundary';
 
+applyPrefs();
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>

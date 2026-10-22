@@ -3,7 +3,8 @@ import type { Career, Division, JobOffer } from './types';
 import { DIFFICULTY, boardTrait, clubFinances, roundMoney } from './data';
 import { club, divisionClubs, positionOf, table, userClub, userDivision } from './league';
 import { clubStrength, autoLineup } from './team';
-import { addNews } from './common';
+import { addNews, markSeasonStart } from './common';
+import { remember } from './promises';
 import { initFacilities, pickIdol } from './club';
 import type { Rng } from './rng';
 
@@ -19,10 +20,18 @@ export function targetFor(c: Career, clubId: string): number {
   return rank === 1 ? 1 : rank <= 2 ? 2 : rank <= 4 ? 4 : rank <= 6 ? 6 : 8;
 }
 
-/** Dos clubes en apuros: uno de la zona baja de tu división y otro de la mitad baja de la inferior. */
+/**
+ * Dos clubes en apuros: uno de la zona baja de tu división y otro de la mitad baja de la inferior.
+ * Un club que ya te cesó en esta carrera no vuelve a llamarte, salvo que no quede ningún otro candidato.
+ */
 export function emergencyOffers(c: Career, rng: Rng): JobOffer[] {
   const d = userDivision(c);
-  const bottom = (div: Division, from: number) => table(c, div).slice(from).map((r) => r.clubId).filter((id) => id !== c.clubId);
+  const burned = new Set([c.clubId, ...(c.sackedBy ?? [])]);
+  const bottom = (div: Division, from: number) => {
+    const ids = table(c, div).slice(from).map((r) => r.clubId).filter((id) => id !== c.clubId);
+    const fresh = ids.filter((id) => !burned.has(id));
+    return fresh.length ? fresh : ids;
+  };
   const near = bottom(d, -4);
   const below = d < 3 ? bottom((d + 1) as Division, 5) : bottom(d, -5);
   const a = rng.pick(near);
@@ -50,13 +59,17 @@ export function sack(c: Career, reason: string, rng: Rng) {
   c.events = [];
   const bottomOfTercera = userDivision(c) === 3 && positionOf(c) > table(c).length - 2;
   c.firedReason = reason;
+  c.sackedBy = [...new Set([...(c.sackedBy ?? []), c.clubId])];
+  const me = userClub(c);
+  remember(c, { subjectId: me.id, subjectName: me.name, tone: 'neg', kind: 'club', clubId: me.id, weight: 3,
+    text: `El ${me.name} cesó a ${c.manager} ${c.pendingSeason ? `al acabar la temporada ${c.season}` : `en la jornada ${c.md - 1} de la temporada ${c.season}`}.` });
   c.jobOffers = c.credibility < 25 || (bottomOfTercera && c.credibility < 60) ? [] : emergencyOffers(c, rng);
   c.phase = c.jobOffers.length ? 'unemployed' : 'fired';
 }
 
-/** Rechazar todas las ofertas: aquí sí termina la carrera. */
+/** Rechazar todas las ofertas: aquí sí termina la carrera, por decisión propia. */
 export function retire(career: Career): Career {
-  return { ...career, phase: 'fired', jobOffers: [] };
+  return { ...career, phase: 'fired', jobOffers: [], retired: true };
 }
 
 /** Las renovaciones que haría un míster nuevo: los que rinden y no están para retirarse. */
@@ -71,7 +84,8 @@ export function autoRenewIds(c: Career): string[] {
  * Las promesas pendientes no viajan (eran con otra plantilla); la memoria y la credibilidad, sí.
  */
 export function switchClub(c: Career, clubId: string, target: number, midSeason: boolean) {
-  const from = userClub(c).name;
+  const fromClub = userClub(c);
+  const from = fromClub.name;
   c.clubId = clubId;
   const cl = userClub(c);
   const fin = clubFinances(clubId);
@@ -83,10 +97,14 @@ export function switchClub(c: Career, clubId: string, target: number, midSeason:
   c.offers = [];
   c.events = [];
   c.jobOffers = [];
+  c.dilemmas = [];  // los dilemas en reserva se escribieron para el club anterior
   c.facilities = initFacilities(clubId, cl.division);
   c.idolId = pickIdol(cl.squad);
-  c.mods = { ...c.mods, loanPerMd: 0, loanLeft: 0, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, stadiumNamed: false, cupBonus: 0 };
+  c.mods = { ...c.mods, loanPerMd: 0, loanLeft: 0, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, stadiumNamed: false, cupBonus: 0, marginSeason: undefined };
   delete c.firedReason;
+  markSeasonStart(c);
+  remember(c, { subjectId: clubId, subjectName: cl.name, tone: 'neu', kind: 'club', clubId, weight: 1,
+    text: `${c.manager} llegó al ${cl.name} tras su etapa en el ${fromClub.name}.` });
   addNews(c, 'junta', {
     title: `${c.manager}, nuevo entrenador del ${cl.name}`,
     body: `Tras su salida de ${from}, ${c.manager} se sienta en el banquillo del ${cl.name}. ${fin.story}`,

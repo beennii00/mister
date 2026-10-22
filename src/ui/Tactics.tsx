@@ -5,7 +5,7 @@ import { club as clubOf, nextFixture, userClub } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, FORMATION_DESC, autoLineup, effRating, lineupPlayers, posPenalty, positionFit, teamIndex } from '../game/team';
 import { ensureLineup } from '../game/common';
 import { activePromises, countdown } from '../game/promises';
-import { RivalBrief } from './Matchday';
+import { RivalBrief } from './Rival';
 import { PlayerFace } from './art';
 import { Crest, FitTag, Icon, Ovr, StatusIcons } from './kit';
 
@@ -135,7 +135,7 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
               ? `${s.pos}: ${p.name}, ${fit!.fit === 'natural' ? 'en su puesto' : `${fit!.fit === 'adaptable' ? 'adaptado' : 'fuera de puesto'} (−${fit!.penalty})`}, rinde ${Math.round(eff)}, físico ${p.fitness}%, forma ${p.form.toFixed(1)}${vow ? ', tiene una promesa de minutos' : ''}`
               : `${s.pos}: vacío`;
             return (
-              <button key={i} className={`token ${slot === i ? 'sel' : ''} ${p?.out ? 'out' : ''} ${incoming || (slot !== null && slot !== i) ? 'target' : ''}`} style={{ left: `${s.x}%`, top: `${95 - s.y * 0.9}%` }}
+              <button key={i} className={`token ${slot === i ? 'sel' : ''} ${p?.out ? 'out' : ''} ${incoming || (slot !== null && slot !== i) ? 'target' : ''}`} style={{ left: `${s.x}%`, top: `${95 - s.y * 0.9 + (s.pos === 'POR' ? 2 : 0)}%` }}
                 onClick={() => tapSlot(i)} aria-pressed={slot === i} aria-label={label} title={label}>
                 <span className="tk-pos">{s.pos}</span>
                 <span className="tk-face">

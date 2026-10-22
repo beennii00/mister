@@ -157,6 +157,15 @@ export function clubFinances(id: string): Playable {
 const STADIUM_LEVEL: Record<string, 1 | 2 | 3> = { sierranegra: 1, puertoclaro: 2 };
 export const stadiumLevelFor = (id: string, d: Division): 1 | 2 | 3 => STADIUM_LEVEL[id] ?? (d === 1 ? 3 : d === 2 ? 2 : 1);
 
+/**
+ * Reto extremo: uno de los dos clubes de menor nivel de Tercera, donde acabar en los dos últimos puestos cuesta el banquillo.
+ * Se calcula con los clubes que se pasen (los perfiles al empezar; los de la partida en el paro).
+ */
+export function extremeChallenge(clubs: { id: string; base: number; division?: Division }[], id: string): boolean {
+  const tercera = clubs.filter((x) => (x.division ?? 1) === 3).sort((a, b) => a.base - b.base || a.id.localeCompare(b.id));
+  return tercera.slice(0, 2).some((x) => x.id === id);
+}
+
 /** Tres ofertas de banquillo sorteadas de una división: fijas para una misma semilla. */
 export function draftOffers(seed: number, d: Division, n = 3): string[] {
   let s = (seed ^ (d * 0x9e3779b1)) >>> 0;
@@ -234,14 +243,14 @@ const NAT_WEIGHTS: [string, number][] = [
 ];
 
 export const PERSONALITIES: Record<Personality, { label: string; desc: string }> = {
-  lider: { label: 'Líder', desc: 'Líder natural. Ordena, exige y protege al grupo: el vestuario le escucha.' },
-  profesional: { label: 'Profesional', desc: 'Profesional ejemplar. Cuida cada detalle y se recupera antes que nadie.' },
-  ambicioso: { label: 'Ambicioso', desc: 'Quiere títulos y minutos. Tolera mal el banquillo y escucha ofertas.' },
-  temperamental: { label: 'Temperamental', desc: 'Juega al límite y a veces lo cruza: tarjetas y polémica garantizadas.' },
-  leal: { label: 'Leal', desc: 'Leal al escudo. Rara vez piensa en marcharse, pase lo que pase.' },
-  irregular: { label: 'Irregular', desc: 'Talento intermitente: capaz de lo mejor y de lo peor en la misma tarde.' },
-  tranquilo: { label: 'Tranquilo', desc: 'Ni la presión ni la suplencia le alteran. Rendimiento sin sobresaltos.' },
-  showman: { label: 'Showman', desc: 'Crece ante su público y en las grandes noches. Le encantan los focos.' },
+  lider: { label: 'Líder', desc: 'Líder natural: si es titular, una derrota le baja menos la moral al vestuario.' },
+  profesional: { label: 'Profesional', desc: 'Profesional ejemplar: se desgasta menos en cada partido y se recupera antes que nadie.' },
+  ambicioso: { label: 'Ambicioso', desc: 'Quiere títulos y minutos: el banquillo le pesa mucho, escucha ofertas y pide más al renovar.' },
+  temperamental: { label: 'Temperamental', desc: 'Juega al límite: ve muchas más tarjetas que sus compañeros.' },
+  leal: { label: 'Leal', desc: 'Leal al escudo: nunca pide salir, su moral no se hunde del todo y renueva sin apretar.' },
+  irregular: { label: 'Irregular', desc: 'Talento intermitente: sus notas oscilan mucho más que las del resto.' },
+  tranquilo: { label: 'Tranquilo', desc: 'La suplencia no le altera y sus notas apenas dan sobresaltos.' },
+  showman: { label: 'Showman', desc: 'Le encantan los focos: rinde más ante su público y en las noches de copa.' },
 };
 
 export const POSITION_LABEL: Record<Position, string> = {

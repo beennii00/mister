@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Career } from '../game/types';
 import { DIVISION_NAME } from '../game/data';
 import { nextFixture, positionLabel, totalMatchdays, userClub } from '../game/league';
 import { fmtMoney } from '../game/common';
 import { Crest, Icon, PressSeal, seasonLabel, type AiState } from './kit';
+import { SettingsModal } from './Settings';
 
 export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
 
@@ -33,6 +34,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
   const fx = nextFixture(career);
   const badge = (id: Screen) => (id === 'fichajes' && career.offers.length ? career.offers.length : 0);
 
+  const [settings, setSettings] = useState(false);
   return (
     <div className="app" style={{ ['--club-a' as string]: club.colors[0], ['--club-b' as string]: club.colors[1] }}>
       <aside className="sidebar">
@@ -61,6 +63,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
               <span>{career.daily ? 'Reto diario · ' : ''}{{ facil: 'Fácil', normal: 'Normal', dificil: 'Difícil' }[career.difficulty]}</span>
             </div>
           </div>
+          <button className="side-new" onClick={() => setSettings(true)}><Icon name="settings" size={15} /> Ajustes y copia</button>
           <button className="side-new" onClick={onAbandon}><Icon name="logout" size={15} /> Abandonar carrera</button>
         </div>
       </aside>
@@ -97,6 +100,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
             <b>{club.name}</b>
             <span>{pos} {DIVISION_NAME[club.division]} · J{Math.min(career.md, totalMatchdays(career))} · {fmtMoney(career.balance)}</span>
           </div>
+          <button className="icon-btn" onClick={() => setSettings(true)} aria-label="Ajustes y copia de la partida" title="Ajustes"><Icon name="settings" size={18} /></button>
           <button className="icon-btn" onClick={onAbandon} aria-label="Abandonar carrera" title="Abandonar carrera"><Icon name="logout" size={18} /></button>
         </div>
         <main className="content" key={screen}>{children}</main>
@@ -114,6 +118,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
       <button className={`fab-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} aria-label={pending ? 'Resolver decisión pendiente' : 'Jugar jornada'}>
         {pending ? <Icon name="alert" size={22} /> : <Icon name="play" size={20} />}
       </button>
+      {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </div>
   );
 }

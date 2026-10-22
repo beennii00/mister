@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Difficulty, Division, Meta } from '../game/types';
-import { DIFFICULTY, LEAGUE_NAME, clubFinances, draftOffers, profile } from '../game/data';
+import { CLUBS, DIFFICULTY, LEAGUE_NAME, clubFinances, draftOffers, extremeChallenge, profile } from '../game/data';
 import { legacyPoints } from '../game/progression';
 import { restoreBackup } from '../game/save';
 import type { NewCareerOptions } from '../game/career';
@@ -9,6 +9,7 @@ import { PerkShop } from './Achievements';
 import { ImportButton } from './Recovery';
 import { Icon } from './kit';
 import { ClubDossier } from './Dossier';
+import { dailyChallenge } from '../game/daily';
 
 const START: { d: Division; label: string; hint: string }[] = [
   { d: 3, label: 'Tercera', hint: 'Recomendado: del barro a la gloria.' },
@@ -16,12 +17,6 @@ const START: { d: Division; label: string; hint: string }[] = [
   { d: 1, label: 'Primera', hint: 'Los clásicos: presión desde el primer día.' },
 ];
 
-const dailySeed = () => {
-  const d = new Date().toISOString().slice(0, 10);
-  let h = 2166136261;
-  for (const ch of d) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return h >>> 0;
-};
 
 export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { meta: Meta; setMeta: (fn: (m: Meta) => Meta) => void; onStart: (o: NewCareerOptions) => void; onRestore: (c: Career) => void; onError: (msg: string) => void }) {
   const [name, setName] = useState('');
@@ -30,9 +25,12 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
   const [picked, setPicked] = useState<string | null>(null);
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [daily, setDaily] = useState(false);
-  // Tres banquillos sobre la mesa: fijos en el reto del día; si no, se pueden volver a sortear
-  const offers = draftOffers(daily ? dailySeed() : draw, tier);
-  const clubId = picked && offers.includes(picked) ? picked : offers[0];
+  // Tres banquillos sobre la mesa, que se pueden volver a sortear; en el reto del día, club y dificultad los fija la fecha
+  const dc = dailyChallenge();
+  const tries = meta.dailyLog?.[dc.date]?.attempts ?? 0;
+  const offers = draftOffers(draw, tier);
+  const clubId = daily ? dc.clubId : picked && offers.includes(picked) ? picked : offers[0];
+  const level = daily ? dc.difficulty : difficulty;
   const backup = restoreBackup();
   const valid = name.trim().length >= 2;
 
@@ -53,7 +51,25 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
         </div>
       </header>
 
-      <form className="ob-form" onSubmit={(e) => { e.preventDefault(); if (valid) onStart({ manager: name, clubId, difficulty, seed: daily ? dailySeed() : Math.floor(Math.random() * 2 ** 31), daily, perks: meta.perks }); }}>
+      <form className="ob-form" onSubmit={(e) => { e.preventDefault(); if (valid) onStart(daily
+        ? { manager: name, clubId, difficulty: dc.difficulty, seed: dc.seed, daily, perks: [], dailyScenario: dc.scenario.id, dailyDate: dc.date, dailyAttempt: tries + 1 }
+        : { manager: name, clubId, difficulty, seed: Math.floor(Math.random() * 2 ** 31), daily, perks: meta.perks }); }}>
+        {daily ? (
+        <section className="ob-step">
+          <h2><span>01</span> Reto del día · {dc.date}</h2>
+          <div className="daily-card">
+            <span className="kicker">El mismo reto para todos hoy · una temporada</span>
+            <h3>{dc.scenario.title}</h3>
+            <p>{dc.scenario.brief}</p>
+            <p className="daily-goal"><Icon name="trophy" size={14} /> <b>Objetivo:</b> {dc.scenario.goal}</p>
+            <p className="muted small">{tries === 0 ? 'Primer intento de hoy: es el que cuenta para comparar.' : `Ya lo has intentado ${tries} ${tries === 1 ? 'vez' : 'veces'} hoy: este intento no cuenta para comparar.`} Dificultad Normal y sin ventajas de legado, igual para todos.</p>
+          </div>
+          <div className="dossiers dossiers-1">
+            <ClubDossier id={dc.clubId} division={profile(dc.clubId).division ?? 1} level={profile(dc.clubId).base} target={clubFinances(dc.clubId).objective} extreme={extremeChallenge(CLUBS, dc.clubId)} budget={clubFinances(dc.clubId).budget * DIFFICULTY[dc.difficulty].budget}
+              on pickLabel="Banquillo del reto" onPick={() => {}} />
+          </div>
+        </section>
+        ) : (
         <section className="ob-step">
           <h2><span>01</span> Tres banquillos sobre la mesa</h2>
           <div className="ob-start">
@@ -69,25 +85,26 @@ export function Onboarding({ meta, setMeta, onStart, onRestore, onError }: { met
             {offers.map((id) => {
               const fin = clubFinances(id);
               return (
-                <ClubDossier key={id} id={id} division={tier} level={profile(id).base} target={fin.objective} budget={fin.budget * DIFFICULTY[difficulty].budget}
+                <ClubDossier key={id} id={id} division={tier} level={profile(id).base} target={fin.objective} extreme={extremeChallenge(CLUBS, id)} budget={fin.budget * DIFFICULTY[difficulty].budget}
                   on={clubId === id} pickLabel={clubId === id ? 'Banquillo elegido' : `Elegir ${profile(id).short}`} onPick={() => setPicked(id)} />
               );
             })}
           </div>
         </section>
+        )}
 
         <section className="ob-step ob-row">
           <div>
             <h2><span>02</span> Dificultad</h2>
             <div className="seg seg-lg" role="radiogroup" aria-label="Dificultad">
               {(Object.keys(DIFFICULTY) as Difficulty[]).map((d) => (
-                <button type="button" key={d} role="radio" aria-checked={difficulty === d} className={difficulty === d ? 'on' : ''} onClick={() => setDifficulty(d)}>{DIFFICULTY[d].label}</button>
+                <button type="button" key={d} role="radio" aria-checked={level === d} disabled={daily && d !== level} className={level === d ? 'on' : ''} onClick={() => setDifficulty(d)}>{DIFFICULTY[d].label}</button>
               ))}
             </div>
-            <p className="muted small">{DIFFICULTY[difficulty].desc}</p>
+            <p className="muted small">{DIFFICULTY[level].desc}</p>
             <label className="check">
               <input type="checkbox" checked={daily} onChange={(e) => setDaily(e.target.checked)} />
-              <span><b>Reto del día</b> · la misma partida para todos hoy</span>
+              <span><b>Reto del día</b> · {dc.scenario.title.toLowerCase()}, la misma partida para todos hoy</span>
             </label>
           </div>
           <div>

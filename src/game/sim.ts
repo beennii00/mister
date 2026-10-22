@@ -27,8 +27,13 @@ const other = (s: Side): Side => (s === 'home' ? 'away' : 'home');
 const slotsOf = (s: SideState) => FORMATIONS[s.formation].map((x) => x.pos);
 const findPlayer = (club: Club, id: string) => club.squad.find((p) => p.id === id)!;
 const playersOf = (s: SideState, club: Club) => s.lineup.map((id) => findPlayer(club, id));
-const effFor = (p: Player, slot: Position, boost: number, crowd: boolean) =>
-  effRating(p, slot) + boost + (crowd && p.personality === 'showman' ? 1.5 : 0);
+/** El showman crece con los focos: ante su público y en las noches de copa. */
+const effFor = (p: Player, slot: Position, boost: number, spotlight: boolean) =>
+  effRating(p, slot) + boost + (spotlight && p.personality === 'showman' ? SHOWMAN_BONUS : 0);
+export const SHOWMAN_BONUS = 1.5;
+const spotlightFor = (meta: LiveMatch['meta'], isHome: boolean) => (isHome && !meta.neutral) || !!meta.comp;
+/** Ruido de la nota de un jugador: el irregular oscila mucho; el tranquilo, poco. */
+export const ratingNoise = (p: Pick<Player, 'personality'>) => (p.personality === 'irregular' ? 0.75 : p.personality === 'tranquilo' ? 0.3 : 0.42);
 
 function indexOf(s: SideState, club: Club): TeamIndex {
   const base = teamIndex(playersOf(s, club), s.formation);
@@ -67,7 +72,7 @@ export function startMatch(home: Sheet, away: Sheet, rng: Rng, meta: LiveMatch['
     approach: sh.approach,
     openingApproach: sh.approach,
     boost: sh.boost,
-    eff: sh.players.map((p, i) => effFor(p, sh.slots[i], sh.boost, isHome && !meta.neutral)),
+    eff: sh.players.map((p, i) => effFor(p, sh.slots[i], sh.boost, spotlightFor(meta, isHome))),
     active: sh.players.map(() => true),
     yellows: [], sentOff: [], reds: 0, goals: 0, shots: 0, onTarget: 0, xg: 0, saves: 0,
     cardMult: 1, concededMult: 1, subs: [],
@@ -205,7 +210,7 @@ export function benchFor(live: LiveMatch, club: Club, side: Side): Player[] {
 export function applyHalftime(live: LiveMatch, clubs: MatchClubs, side: Side, change: HalftimeChange): HalftimeChange {
   const S = live[side];
   const club = clubs[side];
-  const crowd = side === 'home' && !live.meta.neutral;
+  const crowd = spotlightFor(live.meta, side === 'home');
   const done: HalftimeChange = {};
   if (change.approach && change.approach !== S.approach) { S.approach = change.approach; done.approach = change.approach; }
   if (change.talk === 'exigir') {
@@ -289,7 +294,7 @@ export function finishMatch(live: LiveMatch, clubs: MatchClubs, rng: Rng): Match
     for (const a of appearances) {
       const p = findPlayer(club, a.id);
       const x = live.tally[a.id] ?? { goals: 0, assists: 0, saves: 0, yellow: 0, red: 0 };
-      let r = 6.2 + (effRating(p, a.slot) - avg) * 0.03 + rng.normal(0, (p.personality === 'irregular' ? 0.75 : 0.42) * Math.max(0.5, a.part));
+      let r = 6.2 + (effRating(p, a.slot) - avg) * 0.03 + rng.normal(0, ratingNoise(p) * Math.max(0.5, a.part));
       r += x.goals * 1.0 + x.assists * 0.6 + res * 0.35 * a.part;
       if (a.slot === 'POR' || a.slot === 'DFC' || a.slot === 'LAT') r += (O.goals === 0 ? 0.6 : -0.22 * O.goals) * a.part;
       if (a.slot === 'POR') r += x.saves * 0.22;

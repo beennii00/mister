@@ -7,7 +7,9 @@ import { benchFor } from '../game/sim';
 import { matchFatigue, userSide } from '../game/career';
 import { stadiumLevel } from '../game/club';
 import { Compare, idxFor } from './Dashboard';
+import { RivalBrief, dangerMan, formOf, matchupHint } from './Rival';
 import { AiBadge, Crest, FitTag, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
+import { loadPrefs, reducedMotion } from './prefs';
 import { Pitch, PlayerFace, Shirt, Stadium, ballAt, ballFlow, eventSpot, hashSeed, possessionAt, teamTargets, type Side, type Spot } from './art';
 
 const EV_ICON: Record<string, string> = { gol: 'ball', amarilla: 'card', roja: 'card', lesion: 'cross', parada: 'glove', palo: 'post', descanso: 'whistle', final: 'whistle' };
@@ -25,50 +27,12 @@ function commentary(e: MatchEvent, team: string): string {
   }
 }
 
-/** Cómo le sienta tu planteamiento al del rival, en palabras (sale de la matriz del motor). */
-export function matchupHint(mine: Approach, theirs: Approach): { text: string; tone: 'pos' | 'neg' | 'neu' } {
-  const m = MATCHUP[mine]?.[theirs] ?? 1;
-  const against = MATCHUP[theirs]?.[mine] ?? 1;
-  if (m > 1) return { text: `${APPROACHES[mine].label} castiga a un rival ${APPROACHES[theirs].label.toLowerCase()}`, tone: 'pos' };
-  if (m < 1) return { text: `${APPROACHES[mine].label} se atasca contra un rival ${APPROACHES[theirs].label.toLowerCase()}`, tone: 'neg' };
-  if (against > 1) return { text: `Un rival ${APPROACHES[theirs].label.toLowerCase()} te castiga si juegas ${APPROACHES[mine].label.toLowerCase()}`, tone: 'neg' };
-  return { text: 'Sin ventaja táctica clara: decidirá la calidad', tone: 'neu' };
-}
-
-const TACTIC_PILL = { pos: '▲ Ventaja táctica', neu: '═ Duelo igualado', neg: '▼ Desventaja táctica' } as const;
-
-/** El rival en una línea (estilo, sistema y su hombre peligroso) y el encaje de tu plan en una píldora. */
-export function RivalBrief({ mine, opp }: { mine: Approach; opp: Club }) {
-  const hint = matchupHint(mine, opp.style);
-  const danger = dangerMan(opp);
-  return (
-    <div className="rival-brief">
-      <span className={`tac-pill tac-${hint.tone}`} title={hint.text}>{TACTIC_PILL[hint.tone]}</span>
-      <p className="rival-line">
-        Rival: {APPROACHES[opp.style].label} · {opp.formation}
-        {danger && <><span className="rival-sep" aria-hidden="true">|</span><span title={`Su jugador más peligroso: ${danger.name}`}>★ {danger.name.split(' ').slice(-1)[0]} ({danger.pos}, {danger.ovr})</span></>}
-      </p>
-    </div>
-  );
-}
-
-/** Racha de un club en su propia liga (los rivales europeos no tienen). */
-export function formOf(career: Career, id: string) {
-  const cl = career.clubs.find((x) => x.id === id);
-  return cl ? table(career, cl.division).find((r) => r.clubId === id)?.form ?? [] : [];
-}
-
 /** «Jornada 5 · Primera» o «Copa Meridional · Cuartos» para un partido ya empezado o jugado. */
 function matchLabel(career: Career, r: Pick<MatchResult, 'fixtureId' | 'md' | 'comp'>): string {
   if (!r.comp) return `Jornada ${r.md} · ${DIVISION_NAME[userDivision(career)]}`;
   const cup = career.cups.find((x) => x.id === r.comp);
   const round = cup?.rounds.find((x) => x.ties.some((t) => t.id === r.fixtureId));
   return `${cup?.name ?? 'Copa'} · ${round?.name ?? ''}`;
-}
-
-/** El jugador más peligroso del once probable del rival. */
-export function dangerMan(opp: Club): Player | undefined {
-  return lineupPlayers(opp.squad, autoLineup(opp.squad, opp.formation)).filter((p): p is Player => !!p).sort((a, b) => b.ovr - a.ovr)[0];
 }
 
 const clubVars = (c: Pick<ClubIdentity, 'colors'>) => ({ ['--ca' as string]: c.colors[0], ['--cb' as string]: c.colors[1] }) as CSSProperties;
@@ -431,9 +395,9 @@ function TeamBlock({ club, sub, form }: { club: ClubIdentity; sub?: string; form
 }
 
 /** Marcador de televisión: escudos, colores de cada club y reloj. */
-function Scorebug({ H, A, hg, ag, clock, flash, live }: { H: ClubIdentity; A: ClubIdentity; hg: number; ag: number; clock: string; flash: Side | null; live: boolean }) {
+function Scorebug({ H, A, hg, ag, clock, flash, live, late }: { H: ClubIdentity; A: ClubIdentity; hg: number; ag: number; clock: string; flash: Side | null; live: boolean; late?: boolean }) {
   return (
-    <div className="scorebug" role="group" aria-label={`${H.name} ${hg}, ${A.name} ${ag}, ${clock}`}>
+    <div className={`scorebug ${late ? 'is-late' : ''}`} role="group" aria-label={`${H.name} ${hg}, ${A.name} ${ag}, ${clock}${late ? ', minutos finales' : ''}`}>
       <span className="sb-team" style={clubVars(H)}><Crest club={H} size={30} /><b>{H.short}</b></span>
       <span className={`sb-score ${flash ? 'score-flash' : ''}`} key={`${hg}-${ag}`}><b>{hg}</b><i>-</i><b>{ag}</b></span>
       <span className="sb-team sb-away" style={clubVars(A)}><b>{A.short}</b><Crest club={A} size={30} /></span>
@@ -459,7 +423,7 @@ function Broadcast({ r, minute, hold, men, H, A, zone }: { r: MatchResult; minut
   });
 
   useEffect(() => {
-    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const still = reducedMotion();
     const pos: Record<Side, Spot[]> = { home: [], away: [] };
     const phase = { home: Array.from({ length: 11 }, (_, i) => hashSeed(`${seed}:h${i}`)), away: Array.from({ length: 11 }, (_, i) => hashSeed(`${seed}:a${i}`)) };
     let att: Side = 'home', last = performance.now(), raf = 0;
@@ -515,13 +479,15 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
 }) {
   const stopAt = pauseAt ?? end;
   const [minute, setMinute] = useState(from);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState<number>(() => loadPrefs().speed);
   const paused = pauseAt !== undefined && minute >= pauseAt;
   const done = pauseAt === undefined && minute >= end;
   const H = clubOf(career, r.home), A = clubOf(career, r.away);
   const tick = 100 / speed; // un partido a x1 dura unos nueve segundos: da tiempo a seguir el balón
-  // Un gol congela el reloj un momento para que el cartel se vea (más corto a más velocidad)
-  const hold = r.events.some((e) => e.type === 'gol' && e.min === minute) ? Math.max(tick, 1600 / speed) : tick;
+  // Los momentos clave congelan el reloj un instante para que el cartel se lea (más corto a más velocidad)
+  const here = r.events.filter((e) => e.min === minute);
+  const pause = here.some((e) => e.type === 'gol') ? 1600 : here.some((e) => e.type === 'roja') ? 900 : here.some((e) => e.type === 'lesion') ? 700 : 0;
+  const hold = Math.max(tick, pause / speed);
 
   useEffect(() => {
     if (minute >= stopAt) return;
@@ -534,6 +500,10 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   const ag = shown.filter((e) => e.type === 'gol' && e.side === 'away').length;
   const lastGoal = [...shown].reverse().find((e) => e.type === 'gol');
   const flash = lastGoal && minute - lastGoal.min < 4 ? lastGoal.side : null;
+  // Expulsión o lesión recientes: su propio cartel, más discreto que el del gol
+  const moment = flash ? undefined : [...shown].reverse().find((e) => (e.type === 'roja' || e.type === 'lesion') && minute - e.min < 3);
+  // Minutos finales con el marcador ajustado: la retransmisión lo subraya
+  const late = !done && !paused && minute >= 85 && Math.abs(hg - ag) <= 1;
   const clock = done ? 'Final' : paused || minute === 45 ? 'Descanso' : fmtMin(Math.max(1, minute));
 
   // Retransmisión: el tercio del balón (para el resaltado y el lector de pantalla) y los que siguen en el campo
@@ -555,13 +525,27 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
         )}
       </div>
 
-      <Scorebug H={H} A={A} hg={hg} ag={ag} clock={clock} flash={flash} live={!done && !paused} />
+      <Scorebug H={H} A={A} hg={hg} ag={ag} clock={clock} flash={flash} live={!done && !paused} late={late} />
+      {r.stats && !paused && !done && (
+        <div className="bc-poss" aria-label={`Posesión del partido: ${H.short} ${r.stats.possession[0]} %, ${A.short} ${r.stats.possession[1]} %`}>
+          <span>{r.stats.possession[0]} %</span>
+          <div className="bc-poss-bar" style={{ ...clubVars(H), ['--poss' as string]: `${r.stats.possession[0]}%` }}><i /></div>
+          <span>{r.stats.possession[1]} %</span>
+          <em>Posesión</em>
+        </div>
+      )}
       <Scorers r={r} upto={minute} />
 
       {paused ? halftime : !done ? (
         <div className="bc-stage">
           <div className={`bc-pitch ${flash ? `goal-now goal-${flash}` : ''}`}>
             <Broadcast r={r} minute={minute} hold={hold} men={men} H={H} A={A} zone={zone} />
+            {moment && (
+              <div className={`moment-banner mb-${moment.type}`} style={clubVars(moment.side === 'away' ? A : H)} aria-hidden="true">
+                <b>{moment.type === 'roja' ? '¡Expulsión!' : 'Lesión'}</b>
+                <span>{moment.player} · {(moment.side === 'away' ? A : H).short} · {fmtMin(moment.min)}{moment.type === 'roja' ? ' · con uno menos' : ''}</span>
+              </div>
+            )}
             {flash && lastGoal && (
               <div className="goal-banner" style={clubVars(flash === 'home' ? H : A)} aria-hidden="true">
                 <b>¡GOL!</b>

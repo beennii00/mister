@@ -6,7 +6,8 @@ import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
 import { pickIdol } from './club';
 import { rumorText, saleText, signingText } from './narrative';
-import { onSale, onSigning, renewBlocker, stanceOf } from './promises';
+import { onSale, onSigning, remember, renewBlocker, stanceOf } from './promises';
+import { dailyBlocker } from './daily';
 
 export const MAX_SQUAD = 28;
 export const MIN_SQUAD = 16;
@@ -73,6 +74,8 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     if (!target) return { ok: false, msg: 'El jugador ya no está disponible.' };
     const squad = userClub(c).squad;
     if (squad.length >= MAX_SQUAD) return { ok: false, msg: `Plantilla completa (máximo ${MAX_SQUAD}). Vende antes de fichar.` };
+    const rule = dailyBlocker(c, 'fichar');
+    if (rule) return { ok: false, msg: rule };
     if (haggle && target.hardened) return { ok: false, msg: `El ${target.fromClub} ya no admite rebajas por ${target.name}.` };
     const price = haggle ? roundMoney(target.price * (1 - HAGGLE_DISCOUNT)) : target.price;
     if (c.balance < price) return { ok: false, msg: `Presupuesto insuficiente: necesitas ${fmtMoney(price)} y tienes ${fmtMoney(c.balance)}.` };
@@ -131,7 +134,11 @@ export function executeSale(c: Career, p: Player, amount: number, buyer: string,
   onSale(c, p.id, rng);
   const profit = p.boughtFor !== undefined && amount > p.boughtFor ? amount - p.boughtFor : 0;
   if (profit > 0) c.stats.profitSales++;
-  if (star) { moraleAll(c, -4); fans(c, -5); }
+  if (star) {
+    moraleAll(c, -4);
+    fans(c, -5);
+    remember(c, { subjectId: 'aficion', subjectName: `la afición del ${cl.name}`, tone: 'neg', kind: 'hito', clubId: cl.id, weight: 2, text: `El ${cl.name} vendió a ${p.name}, una de sus estrellas, al ${buyer} por ${fmtMoney(amount)} en la temporada ${c.season}.` });
+  }
   // Vender al ídolo castiga el doble; una junta vendedora celebra cobrar lo que vale
   if (c.idolId === p.id) { fans(c, -10); c.idolId = pickIdol(cl.squad); }
   if (boardTrait(c.clubId) === 'vendedor' && amount >= playerValue(p)) board(c, 3);
@@ -184,6 +191,8 @@ export function rejectOffer(career: Career, offerId: string): TxResult {
 
 /** Contraofertas a quien pregunta por un jugador tuyo: pedir un poco más o apretar fuerte. */
 export const COUNTER = { modesta: 0.12, ambiciosa: 0.3 } as const;
+/** Si el comprador no acepta: probabilidad de que se levante de la mesa (si no, se planta en su cifra). */
+export const COUNTER_WALK = { modesta: 0.3, ambiciosa: 1 } as const;
 export type CounterKind = keyof typeof COUNTER;
 export const counterAmount = (o: Pick<Offer, 'amount'>, kind: CounterKind) => roundMoney(o.amount * (1 + COUNTER[kind]));
 
@@ -196,8 +205,8 @@ export function counterChance(c: Career, o: Offer, kind: CounterKind): number {
 }
 
 /**
- * Contraoferta: si el comprador acepta, la venta se cierra a la nueva cifra. Si no, tras pedir poco se planta
- * (mantiene su oferta y no negocia más); tras pedir mucho se levanta de la mesa y la retira.
+ * Contraoferta: si el comprador acepta, la venta se cierra a la nueva cifra. Si no, tras pedir mucho se levanta
+ * de la mesa y la retira; tras pedir poco, a veces también (COUNTER_WALK) y, si no, se planta y no negocia más.
  */
 export function counterOffer(career: Career, offerId: string, kind: CounterKind): TxResult {
   return withRng(career, (c, rng) => {
@@ -212,7 +221,7 @@ export function counterOffer(career: Career, offerId: string, kind: CounterKind)
       executeSale(c, p, amount, o.fromClub, rng);
       return { ok: true, msg: `El ${o.fromClub} acepta: ${p.name} se marcha por ${fmtMoney(amount)}.` };
     }
-    if (kind === 'ambiciosa') {
+    if (rng.chance(COUNTER_WALK[kind])) {
       c.offers = c.offers.filter((x) => x.id !== o.id);
       moraleOne(p, p.personality === 'ambicioso' ? -10 : -2);
       return { ok: false, keep: true, msg: `El ${o.fromClub} se levanta de la mesa y retira su oferta por ${p.name}.` };

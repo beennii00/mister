@@ -14,6 +14,14 @@ const port = Number(process.env.PORT) || 5173;
 const app = createApp();
 
 if (prod) {
+  // Cabeceras de seguridad del sitio publicado (en desarrollo, Vite necesita scripts en línea y su websocket)
+  app.use((_req, res, next) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'");
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    if (process.env.HSTS === '1') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    next();
+  });
   const dist = path.join(root, 'dist');
   app.use(express.static(dist));
   app.use((_req, res) => res.sendFile(path.join(dist, 'index.html')));

@@ -1,38 +1,25 @@
 import { useState } from 'react';
 import type { Career, Division, Player, SeasonSummary } from '../game/types';
 import { DIFFICULTY, DIVISION_NAME, LEAGUE_NAME, clubFinances } from '../game/data';
-import { club as clubOf, objectiveLabel, table, userClub, zoneOf } from '../game/league';
-import { fmtMoney } from '../game/common';
+import { club as clubOf, lcFirst, objectiveLabel, table, userClub, zoneOf } from '../game/league';
+import { fmtMoney, teamMorale } from '../game/common';
 import { YOUTH_PER_SEASON, expiringPlayers, retireChance } from '../game/season';
 import { renewalTerms } from '../game/transfers';
 import { renewBlocker, stanceOf } from '../game/promises';
 import { AiBadge, Crest, Icon, Meter, Ovr, seasonLabel } from './kit';
 import { Cromo, PlayerFace } from './art';
-import { ShareButton, palabraBalance, seasonShareText } from './Share';
+import { DailyResult, ShareButton, palabraBalance, seasonShareText } from './Share';
 import { ClubDossier } from './Dossier';
+import { seasonMoves as moves, seasonHeadline } from '../game/front';
+import { ShareCard, seasonCard } from './ShareCard';
 
-/** Quién sube y quién baja desde cada división (los resúmenes antiguos solo traen las de 1ª y 2ª). */
-function moves(s: SeasonSummary, d: Division) {
-  return { up: d === 2 ? s.promoted ?? [] : d === 3 ? s.up3 ?? [] : [], down: d === 1 ? s.relegated : d === 2 ? s.down2 ?? [] : [] };
-}
+
 /** División del club el curso que viene, ya con ascensos y descensos aplicados. */
 function nextDivision(s: SeasonSummary, id: string, d: Division): Division {
   const m = moves(s, d);
   return (m.up.includes(id) ? d - 1 : m.down.includes(id) ? d + 1 : d) as Division;
 }
 
-/** El gran titular del curso, en función de lo que pasó de verdad. */
-function headline(s: SeasonSummary, clubId: string): string {
-  const d = s.division ?? 1;
-  const { up, down } = moves(s, d);
-  if (up.includes(clubId)) return s.position === 1 ? `¡Campeones y a ${DIVISION_NAME[(d - 1) as Division]}!` : `¡Ascenso a ${DIVISION_NAME[(d - 1) as Division]}!`;
-  if (down.includes(clubId)) return `Descenso a ${DIVISION_NAME[(d + 1) as Division]}`;
-  if (s.position === 1) return '¡Campeones!';
-  if (s.met && s.target >= 6 && s.position >= s.target - 1) return 'Permanencia heroica';
-  if (s.met && s.position < s.target) return 'Por encima de lo exigido';
-  if (s.met) return 'Misión cumplida';
-  return 'Curso suspendido';
-}
 
 export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewIds: string[], clubId?: string) => void }) {
   const s = career.pendingSeason!;
@@ -63,6 +50,15 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
   const pb = palabraBalance(career, s.season);
   const veterans = me.squad.filter((p) => retireChance(p.age + 1) > 0).sort((a, b) => b.age - a.age);
   const academy = me.squad.filter((p) => p.academy && p.age <= 21).sort((a, b) => b.ovr - a.ovr).slice(0, 4);
+  // Cómo ha cambiado el club en el curso (desde el inicio, o desde que llegó el míster)
+  const start = career.seasonLog.start;
+  const pulse = start ? [
+    { label: 'Junta', from: start.board, to: Math.round(career.board.confidence), fmt: (v: number) => String(v) },
+    { label: 'Afición', from: start.fans, to: Math.round(career.fans), fmt: (v: number) => String(v) },
+    { label: 'Vestuario', from: start.morale, to: teamMorale(me.squad), fmt: (v: number) => String(v) },
+    { label: 'Caja', from: start.balance, to: career.balance, fmt: (v: number) => fmtMoney(v) },
+  ] : [];
+  const decisions = s.decisions ?? [];
 
   return (
     <div className="season-end edicion">
@@ -75,9 +71,10 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
       <section className="ed-front">
         <div className="ed-lead">
           <span className="pt-kicker"><Crest club={me} size={22} /> {me.name} · {s.position}º en {DIVISION_NAME[s.division ?? 1]}</span>
-          <h1 className="ed-headline">{headline(s, me.id)}</h1>
-          <p className="ed-deck">{s.points} puntos · {s.w}V {s.d}E {s.l}D · {s.gf}-{s.ga} en goles · objetivo: {objectiveLabel(s.target, s.division ?? 1).toLowerCase()}</p>
+          <h1 className="ed-headline">{seasonHeadline(s, me.id)}</h1>
+          <p className="ed-deck">{s.points} puntos · {s.w}V {s.d}E {s.l}D · {s.gf}-{s.ga} en goles · objetivo: {lcFirst(objectiveLabel(s.target, s.division ?? 1))}</p>
           <div className={`stamp ${s.met ? 'stamp-ok' : 'stamp-ko'}`}>{s.met ? 'Objetivo cumplido' : 'Objetivo fallado'}</div>
+          <DailyResult career={career} />
           <article className="ed-story">
             <div className="report-meta"><span className="label">Crónica del año</span><AiBadge ai={s.story.ai} />{writing && <span className="muted small writing">Redactando con IA…</span>}</div>
             <h2 className="serif">{s.story.title}</h2>
@@ -102,6 +99,30 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
           </ul>
         </aside>
       </section>
+
+      {(pulse.length > 0 || decisions.length > 0) && (
+        <section className="ed-arc" aria-label="Cómo se decidió el curso">
+          {pulse.length > 0 && (
+            <div className="ed-pulse">
+              <h3 className="pt-col-head">{start && (start.md ?? 1) > 1 ? `Desde tu llegada (jornada ${start.md})` : 'El curso, de principio a fin'}</h3>
+              <dl>
+                {pulse.map((x) => {
+                  const d = x.to - x.from;
+                  return <div key={x.label}><dt>{x.label}</dt><dd><span className="muted">{x.fmt(x.from)}</span> <Icon name={d >= 0 ? 'arrowUp' : 'arrowDown'} size={12} className={d > 0 ? 'pos' : d < 0 ? 'neg' : 'muted'} /> <b>{x.fmt(x.to)}</b></dd></div>;
+                })}
+              </dl>
+            </div>
+          )}
+          {decisions.length > 0 && (
+            <div className="ed-decisions">
+              <h3 className="pt-col-head">Las decisiones que marcaron el curso</h3>
+              <ol>
+                {decisions.map((d, i) => <li key={i} className={`tone-${d.tone}`}><span className="md-chip">J{Math.max(1, d.md - 1)}</span><span><b>{d.title}</b><small>{d.choice}</small></span></li>)}
+              </ol>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="ed-cols">
         <section className="ed-col" aria-labelledby="ed-palabra">
@@ -220,7 +241,10 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
       </section>
 
       <div className="ed-cta">
-        <ShareButton text={seasonShareText(career, s)} label={career.daily ? 'Compartir el reto del día' : 'Compartir la temporada'} />
+        <div className="share-pair">
+          <ShareCard data={seasonCard(career, s)} file={`mister-temporada-${s.year}`} />
+          <ShareButton text={seasonShareText(career, s)} label={career.daily ? 'Compartir el reto del día' : 'Compartir la temporada (texto)'} />
+        </div>
         <div className="se-cta">
           <button className="btn btn-play btn-xl" onClick={() => onNext([...renew])}>
             Comenzar temporada {seasonLabel(s.year + 1)} <Icon name="play" size={14} />

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Career, NewsKind } from '../game/types';
 import { NEWS_LABEL } from './Dashboard';
+import { club as clubOf } from '../game/league';
 import { AiBadge, PressSeal, Tag, seasonLabel, type AiState } from './kit';
 
 export function News({ career, ai }: { career: Career; ai: AiState }) {
@@ -31,6 +32,7 @@ export function News({ career, ai }: { career: Career; ai: AiState }) {
                   <Tag tone={n.tone === 'pos' ? 'pos' : n.tone === 'neg' ? 'neg' : 'neu'}>{NEWS_LABEL[n.kind]}</Tag>
                   <span className="muted small">T{n.season} · J{n.md}</span>
                   <AiBadge ai={n.ai} />
+                  {n.clubId && n.clubId !== career.clubId && <span className="news-past">Etapa en el {clubOf(career, n.clubId)?.name ?? n.clubId}</span>}
                 </div>
                 <h2 className="serif">{n.title}</h2>
               </button>

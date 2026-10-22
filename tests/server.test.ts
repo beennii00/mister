@@ -7,7 +7,7 @@ import { UsageLimiter } from '../server/limits';
 describe('limitador de uso', () => {
   test('ventana deslizante por IP con reloj controlado', () => {
     let now = 0;
-    const l = new UsageLimiter({ ipPerHour: 2, careerPerDay: 10, globalPerDay: 10 }, () => now);
+    const l = new UsageLimiter({ ipPerHour: 2, careerPerDay: 10, ipModelPerDay: 100, globalPerDay: 10 }, () => now);
     expect(l.hitIp('a')).toBeNull();
     expect(l.hitIp('a')).toBeNull();
     const d = l.hitIp('a');
@@ -18,9 +18,16 @@ describe('limitador de uso', () => {
     expect(l.hitIp('a')).toBeNull();
   });
 
+  test('cambiar de id de partida no esquiva el cupo diario por IP', () => {
+    const l = new UsageLimiter({ ipPerHour: 100, careerPerDay: 50, ipModelPerDay: 3, globalPerDay: 100 }, () => 0);
+    for (let i = 0; i < 3; i++) expect(l.takeModelCall(`falsa-${i}`, '1.2.3.4').ok).toBe(true);
+    expect(l.takeModelCall('otra-mas', '1.2.3.4')).toMatchObject({ ok: false, scope: 'ip-dia' });
+    expect(l.takeModelCall('otra-mas', '5.6.7.8').ok).toBe(true);  // otra IP tiene su propio cupo
+  });
+
   test('presupuesto por partida y techo global', () => {
     let now = 0;
-    const l = new UsageLimiter({ ipPerHour: 100, careerPerDay: 2, globalPerDay: 3 }, () => now);
+    const l = new UsageLimiter({ ipPerHour: 100, careerPerDay: 2, ipModelPerDay: 100, globalPerDay: 3 }, () => now);
     expect(l.takeModelCall('c1').ok).toBe(true);
     expect(l.takeModelCall('c1').ok).toBe(true);
     expect(l.takeModelCall('c1')).toMatchObject({ ok: false, scope: 'career' });
@@ -53,7 +60,7 @@ describe('endpoint /api/narrative', () => {
     await new Promise<void>((r) => upstream.listen(0, r));
     process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
     process.env.ANTHROPIC_API_KEY = 'test-key';
-    const app = createApp(new UsageLimiter({ ipPerHour: 6, careerPerDay: 2, globalPerDay: 50 }));
+    const app = createApp(new UsageLimiter({ ipPerHour: 6, careerPerDay: 2, ipModelPerDay: 100, globalPerDay: 50 }));
     api = app.listen(0);
     await new Promise((r) => api.once('listening', r));
     base = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
@@ -86,6 +93,16 @@ describe('endpoint /api/narrative', () => {
     expect(Number(third.headers.get('retry-after'))).toBeGreaterThan(0);
     expect(await third.json()).toMatchObject({ scope: 'career' });
     expect(modelCalls - before).toBe(2);
+  });
+
+  test('dilemas: mismos filtros de origen y forma; una salida inservible se queda en ok:false', async () => {
+    const dil = (body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`${base}/api/dilemma`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    expect((await dil({})).status).toBe(400);
+    expect((await dil({ facts: { club: 'x' } }, { origin: 'https://otra-web.example' })).status).toBe(403);
+    const r = await dil({ facts: { club: 'Real Montalbán CF', jugadores: [] }, careerId: 'dilema-1' });
+    expect(r.status).toBe(200);
+    expect(await r.json()).toEqual({ ok: false }); // la API simulada no devuelve un dilema
   });
 
   test('límite por IP', async () => {

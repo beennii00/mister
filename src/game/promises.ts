@@ -230,9 +230,18 @@ function resolve(c: Career, pr: MisterPromise, status: 'kept' | 'broken', rng: R
 
 const newsKind = (k: PromiseKind) => (k === 'points_target' ? 'prensa' : k === 'no_sell' ? 'mercado' : 'vestuario');
 
+/** Relevancia de un recuerdo hoy: su peso, menos tres cuartos de punto por cada temporada que ha pasado. */
+export const memoryScore = (c: Pick<Career, 'season'>, m: Memory) => m.weight - 0.75 * (c.season - m.season);
+export const MAX_MEMORIES = 24;
+
+/** Guarda un recuerdo con su procedencia. Si no caben, sale el menos relevante (a igualdad, el más antiguo). */
 export function remember(c: Career, m: Omit<Memory, 'id' | 'season' | 'md'>) {
-  c.memories.unshift({ id: `m${c.season}-${c.md}-${c.memories.length}`, season: c.season, md: c.md, ...m });
-  if (c.memories.length > 24) c.memories.length = 24;
+  c.memories.unshift({ id: `m${c.season}-${c.md}-${c.memories.length}`, season: c.season, md: c.md, kind: 'promesa', clubId: c.clubId, ...m });
+  while (c.memories.length > MAX_MEMORIES) {
+    let worst = 0;
+    c.memories.forEach((x, i) => { if (memoryScore(c, x) <= memoryScore(c, c.memories[worst])) worst = i; });
+    c.memories.splice(worst, 1);
+  }
 }
 
 // ——— Lectura para la interfaz y la narrativa ———
@@ -274,14 +283,18 @@ export function stanceOf(c: Career, playerId: string): 'recela' | 'confia' | nul
   return m ? (m.tone === 'neg' ? 'recela' : 'confia') : null;
 }
 
-/** Hechos de memoria para la narrativa (IA y plantillas locales): promesas y 3-5 recuerdos con nombre. */
+/** Hechos de memoria para la narrativa (IA y plantillas locales): promesas y hasta 5 recuerdos con nombre, como mucho dos por protagonista. */
 export function memoryFacts(c: Career) {
-  const top = [...c.memories].sort((a, b) => b.weight - a.weight || b.season - a.season || b.md - a.md).slice(0, 5);
+  const perSubject = new Map<string, number>();
+  const top = [...c.memories]
+    .sort((a, b) => memoryScore(c, b) - memoryScore(c, a) || b.season - a.season || b.md - a.md)
+    .filter((m) => { const n = perSubject.get(m.subjectId) ?? 0; perSubject.set(m.subjectId, n + 1); return n < 2; })
+    .slice(0, 5);
   return {
     credibilidad: Math.round(c.credibility),
     promesasActivas: pending(c).map((p) => ({ compromiso: p.text, protagonista: p.targetName, progreso: progressLabel(p), quedanJornadas: remaining(c, p) })),
     promesasRecientes: recentResolved(c).map((p) => ({ compromiso: p.text, protagonista: p.targetName, estado: (p.status === 'kept' ? 'cumplida' : 'incumplida') as 'cumplida' | 'incumplida' })),
-    recuerdos: top.map((m) => ({ quien: m.subjectName, recuerdo: m.text })),
+    recuerdos: top.map((m) => ({ quien: m.subjectName, recuerdo: m.text.slice(0, 180), temporada: m.season, tipo: m.kind ?? 'promesa' })),
   };
 }
 

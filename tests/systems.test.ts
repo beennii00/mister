@@ -48,7 +48,7 @@ describe('transacciones', () => {
 
   test('negociar una oferta recibida: se vende más caro, el comprador se planta o la retira', () => {
     const seen = new Set<string>();
-    for (let seed = 1; seed < 60 && seen.size < 3; seed++) {
+    for (let seed = 1; seed < 120 && seen.size < 4; seed++) {
       const c = fresh('puertoclaro', seed);
       const p = userClub(c).squad.find((x) => x.pos === 'DC')!;
       const offer = maybeIncomingOffer(c, makeRng(seed), true, p.id, 1)!;
@@ -59,13 +59,17 @@ describe('transacciones', () => {
           expect(r.career.balance).toBe(c.balance + counterAmount(offer, kind));
           expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(false);
           seen.add('venta');
-        } else if (kind === 'modesta') {
+        } else if (kind === 'modesta' && still) {
           // Se planta: mantiene su cifra, no admite otra contraoferta y aún se puede aceptar
           expect(still).toMatchObject({ amount: offer.amount, hardened: true });
-          expect(counterChance(r.career, still!, 'ambiciosa')).toBe(0);
+          expect(counterChance(r.career, still, 'ambiciosa')).toBe(0);
           expect(counterOffer(r.career, offer.id, 'ambiciosa').ok).toBe(false);
           expect(acceptOffer(r.career, offer.id).ok).toBe(true);
           seen.add('firme');
+        } else if (kind === 'modesta') {
+          // Pedir poco también tiene riesgo: a veces se levanta de la mesa
+          expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(true);
+          seen.add('modesta retirada');
         } else {
           expect(still).toBeUndefined();
           expect(userClub(r.career).squad.some((x) => x.id === p.id)).toBe(true);
@@ -73,7 +77,7 @@ describe('transacciones', () => {
         }
       }
     }
-    expect([...seen].sort()).toEqual(['firme', 'retirada', 'venta']);
+    expect([...seen].sort()).toEqual(['firme', 'modesta retirada', 'retirada', 'venta']);
   });
 
   test('quien ya paga de más deja menos margen para apretar', () => {
@@ -214,13 +218,22 @@ describe('eventos', () => {
     expect(eligible.length, `elegibles: ${eligible.join(', ')}`).toBeGreaterThanOrEqual(10);
   });
 
+  // Se cubren en otros archivos con su propio escenario (no se pueden dar aquí): así no pasan en silencio
+  const COVERED_ELSEWHERE: Record<string, string> = {
+    rival_ataca: 'competitions.test.ts (eventos nuevos)', prima_terceros: 'competitions.test.ts (eventos nuevos)',
+    presion_financiera: 'systems.test.ts (presión financiera)',
+    dilema_ia: 'dilemmas.test.ts', junta_objetivo: 'systems.test.ts (objetivos de la junta)',
+  };
   for (const id of EVENT_IDS) {
-    test(`cada opción de «${id}» cambia el estado`, () => {
+    test(`cada opción de «${id}» cambia el estado`, (ctx) => {
       const base = stage();
-      if (!eventEligible(base, id)) return; // condiciones no reproducibles en este escenario
+      if (!eventEligible(base, id)) {
+        expect(COVERED_ELSEWHERE[id], `«${id}» no es elegible aquí y no está cubierto en otro test`).toBeDefined();
+        ctx.skip(`no aplicable en este escenario; cubierto en ${COVERED_ELSEWHERE[id]}`);
+      }
       const probe = structuredClone(base);
       const ev = forceEvent(probe, id, makeRng(4));
-      if (!ev) return;
+      if (!ev) return ctx.skip('el evento no se puede crear en este escenario');
       for (const ch of ev.choices) {
         const before = structuredClone(probe);
         const r = resolveEvent(before, ev.id, ch.id);
@@ -234,4 +247,60 @@ describe('eventos', () => {
       }
     });
   }
+});
+
+describe('objetivos de la junta (evento junta_objetivo)', () => {
+  // A mitad de temporada; el objetivo se fija para forzar cada variante (subir si vas 2+ puestos por encima, bajar si no)
+  function midSeason(target: number): Career {
+    const c = play(fresh('puertoclaro', 3), 8);
+    return { ...c, board: { ...c.board, target, originalTarget: target, confidence: 50 } };
+  }
+
+  test('subir el listón: aceptar endurece el objetivo un escalón con prima ×1,5; rechazar cuesta confianza', () => {
+    const c = midSeason(8);
+    const ev = forceEvent(structuredClone(c), 'junta_objetivo', makeRng(2))!;
+    expect(ev.data.mode).toBe('subir');
+    const nt = Number(ev.data.nt);
+    expect(nt).toBeLessThan(8);
+    const yes = resolveEvent({ ...structuredClone(c), events: [ev] }, ev.id, 'aceptar').career;
+    expect(yes.board.target).toBe(nt);
+    expect(yes.mods.bonusMult).toBe(1.5);
+    expect(yes.board.confidence).toBe(55);
+    const no = resolveEvent({ ...structuredClone(c), events: [ev] }, ev.id, 'rechazar').career;
+    expect(no.board.target).toBe(8);
+    expect(no.board.confidence).toBe(44);
+  });
+
+  test('rebajar expectativas: aceptar suaviza el objetivo con recorte de caja; rechazar mantiene la presión', () => {
+    const c = midSeason(1);
+    const ev = forceEvent(structuredClone(c), 'junta_objetivo', makeRng(2))!;
+    expect(ev.data.mode).toBe('bajar');
+    const nt = Number(ev.data.nt), cut = Number(ev.data.cut);
+    expect(nt).toBeGreaterThan(1);
+    const yes = resolveEvent({ ...structuredClone(c), events: [ev] }, ev.id, 'aceptar').career;
+    expect(yes.board.target).toBe(nt);
+    expect(yes.balance).toBe(c.balance - cut);
+    expect(yes.board.confidence).toBe(53);
+    const no = resolveEvent({ ...structuredClone(c), events: [ev] }, ev.id, 'rechazar').career;
+    expect(no.board.target).toBe(1);
+    expect(no.board.confidence).toBe(48);
+    const morale = (x: Career) => userClub(x).squad.reduce((s, p) => s + p.morale, 0);
+    expect(morale(no)).toBeGreaterThan(morale(c));
+  });
+});
+
+describe('presión financiera', () => {
+  test('no aparece con la caja por encima del presupuesto anual; con la caja justa, cada opción cambia el estado', () => {
+    const rich = play(fresh('puertoclaro', 3), 4);
+    expect(rich.balance).toBeGreaterThanOrEqual(15_000_000);
+    expect(eventEligible(rich, 'presion_financiera')).toBe(false);
+    const tight = { ...rich, balance: 3_000_000 };
+    expect(eventEligible(tight, 'presion_financiera')).toBe(true);
+    const ev = forceEvent(structuredClone(tight), 'presion_financiera', makeRng(4))!;
+    for (const ch of ev.choices) {
+      const r = resolveEvent({ ...structuredClone(tight), events: [ev] }, ev.id, ch.id);
+      expect(r.blocked).toBeFalsy();
+      expect(JSON.stringify([r.career.balance, r.career.mods])).not.toBe(JSON.stringify([tight.balance, tight.mods]));
+    }
+  });
 });

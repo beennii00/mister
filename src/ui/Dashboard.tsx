@@ -5,11 +5,12 @@ import { fmtMoney } from '../game/common';
 import { stadiumLevel } from '../game/club';
 import { activePromises, countdown } from '../game/promises';
 import { CHALLENGES } from '../game/progression';
+import { frontState, leadStory } from '../game/front';
 import type { Screen } from './Shell';
 import { AiBadge, Crest, FormChips, Icon } from './kit';
 import { Stadium } from './art';
 import { PulseList } from './Pulse';
-import { RivalBrief, formOf } from './Matchday';
+import { RivalBrief, formOf } from './Rival';
 
 const NEWS_LABEL: Record<string, string> = {
   cronica: 'Crónica', mercado: 'Mercado', junta: 'Junta', vestuario: 'Vestuario', liga: 'Liga', rumor: 'Rumor',
@@ -58,8 +59,10 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
   const oppIdx = opp ? idxFor(career, opp) : null;
   const target = career.board.target;
   const onTrack = pos <= target;
-  const lead = career.news[0];
-  const others = career.news.slice(1, 4);
+  const front = frontState(career);
+  const lead = leadStory(career);
+  const others = career.news.filter((n) => n !== lead).slice(0, 3);
+  const event = career.events[0];
   // Próximos partidos: liga y eliminatorias ya sorteadas, sin repetir el del cartel
   const mine = (x: { home: string; away: string }) => x.home === me.id || x.away === me.id;
   const upcoming = [
@@ -77,7 +80,7 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
   const vows = activePromises(career);
 
   return (
-    <div className="portada">
+    <div className={`portada ed-${front.mood}`}>
       {career.offers.length > 0 && (
         <button className="alert-bar" onClick={() => go('fichajes')}>
           <Icon name="transfers" size={16} />
@@ -87,11 +90,20 @@ export function Dashboard({ career, go, onPlay, onQuickSim }: { career: Career; 
       )}
 
       <header className="pt-mast">
+        {front.edition && <span className="pt-edition">{front.edition}</span>}
         <h2 className="pt-mast-name">Gaceta de {me.city}</h2>
+        <p className="pt-situation" aria-label="Situación">{front.facts.map((f, i) => <span key={i} className={i === front.facts.length - 1 && front.margin <= 15 && career.md > 1 ? 'neg' : ''}>{f}</span>)}</p>
       </header>
 
       <div className="pt-front">
         <article className="pt-lead">
+          {pendingDecision && event && (
+            <div className="pt-decision" role="note">
+              <span className="pt-kicker"><Icon name="alert" size={14} /> Decisión pendiente · {event.kicker}</span>
+              <b>{event.title}</b>
+              <button className="btn btn-pending" onClick={onPlay}>Resolver ahora</button>
+            </div>
+          )}
           {lead ? (
             <>
               <span className="pt-kicker">{NEWS_LABEL[lead.kind]} · Jornada {lead.md} <AiBadge ai={lead.ai} /></span>

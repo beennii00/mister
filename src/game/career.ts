@@ -1,25 +1,30 @@
 // Orquestación de la carrera: creación, jornadas y consecuencias.
 import type { Career, Club, Cup, CupRound, CupTie, Difficulty, HalftimeChange, LiveMatch, MatchResult, Player } from './types';
 import { DIFFICULTY, INITIAL_LEAGUE, SECOND_DIVISION, THIRD_DIVISION, clubFinances, divisionOf, makeClub, roundMoney } from './data';
-import { club, nextFixture, objectiveText, positionOf, seasonFixtures, table, totalMatchdays, userClub, userDivision } from './league';
+import { club, lcFirst, nextFixture, objectiveText, positionOf, seasonFixtures, table, totalMatchdays, userClub, userDivision } from './league';
 import { gateMult, hasFacility, initFacilities, pickIdol, progressFacilities } from './club';
 import { sack, sackLine } from './jobs';
 import { CUP_PRIZE, advanceCup, createCups, penalties } from './cups';
 import { APPROACHES, autoLineup, clubStrength } from './team';
 import { aiApproach, applyHalftime, autoHalftime, buildSheet, finishMatch, playMinutes, simulateMatch, startMatch, type MatchClubs, type Side } from './sim';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, money, moraleAll, wageBill } from './common';
+import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, markSeasonStart, money, moraleAll, moraleFloor, wageBill } from './common';
 import { breakoutText, financeText, leaderText, matchReport, moodFrom, type MatchFacts } from './narrative';
 import { generateMarket, maybeIncomingOffer } from './transfers';
 import { maybeTriggerEvent } from './events';
 import { checkChallenges, newChallenges } from './progression';
 import { aiTransferWindow, finishSeason, leaguePositions } from './season';
-import { memoryFacts, trackPromises } from './promises';
+import { memoryFacts, remember, trackPromises } from './promises';
+import { reunion } from './front';
+import { scenarioOf } from './daily';
 
 export { SCHEMA as SAVE_VERSION } from './migrations';
 import { SCHEMA } from './migrations';
 
-export interface NewCareerOptions { manager: string; clubId: string; difficulty: Difficulty; seed: number; daily?: boolean; perks?: string[] }
+export interface NewCareerOptions {
+  manager: string; clubId: string; difficulty: Difficulty; seed: number; daily?: boolean; perks?: string[];
+  dailyScenario?: string; dailyDate?: string; dailyAttempt?: number;
+}
 
 export function createCareer(o: NewCareerOptions): Career {
   const rng = makeRng(o.seed);
@@ -69,21 +74,24 @@ export function createCareer(o: NewCareerOptions): Career {
     jobOffers: [],
     facilities: initFacilities(o.clubId, divisionOf(o.clubId)),
     officeNext: 0,
+    ...(o.dailyScenario ? { dailyScenario: o.dailyScenario, dailyDate: o.dailyDate, dailyAttempt: o.dailyAttempt } : {}),
   };
+  scenarioOf(c)?.setup?.(c);  // el reto del día cambia el punto de partida (caja, junta, plantilla…)
   c.idolId = pickIdol(userClub(c).squad);
   ensureLineup(c);
+  markSeasonStart(c);
   c.market = generateMarket(c, rng);
   c.challenges = newChallenges(c, rng);
   Object.assign(c, createCups(c, rng));
   const cl = userClub(c);
   const welcome = {
     title: `${c.manager}, nuevo entrenador de ${cl.name}`,
-    body: `${cl.name} ha presentado a ${c.manager} como nuevo míster. La junta le exige un objetivo claro: ${objectiveText(c).toLowerCase()}. Presupuesto disponible: ${fmtMoney(balance)}.\n\n«${fin.story}»`,
+    body: `${cl.name} ha presentado a ${c.manager} como nuevo míster. La junta le exige un objetivo claro: ${lcFirst(objectiveText(c))}. Presupuesto disponible: ${fmtMoney(c.balance)}.\n\n«${fin.story}»`,
     quote: { text: 'Vengo a trabajar, no a prometer. El escudo merece un equipo que compita cada domingo.', by: c.manager },
   };
   addNews(c, 'junta', welcome, 'neu', {
     kind: 'noticia',
-    facts: { tema: 'presentación del nuevo entrenador', club: cl.name, mister: c.manager, ciudad: cl.city, estadio: cl.stadium, objetivo: objectiveText(c), presupuesto: fmtMoney(balance), historia: fin.story, dificultad: diff.label },
+    facts: { tema: 'presentación del nuevo entrenador', club: cl.name, mister: c.manager, ciudad: cl.city, estadio: cl.stadium, objetivo: objectiveText(c), presupuesto: fmtMoney(c.balance), historia: fin.story, dificultad: diff.label },
   });
   c.seed = rng.state;
   return c;
@@ -106,12 +114,13 @@ function applyMatch(c: Career, r: MatchResult, H: Club, A: Club) {
     const subOut = new Map(subs.map((s) => [s.out, s.min]));
     const isUser = cl.id === c.clubId;
     const [ap1, ap2] = r.approaches?.[side] ?? [cl.approach, cl.approach];
+    const leaderOn = cl.squad.some((p) => p.personality === 'lider' && starters.has(p.id));
     const apFatigue = (APPROACHES[ap1].fatigue + APPROACHES[ap2].fatigue) / 2;
     for (const p of cl.squad) {
       const rating = r.ratings.find((x) => x.id === p.id && x.side === side);
-      p.morale = clamp(p.morale + (res === 'W' ? 3 : res === 'L' ? -3 : 0), 5, 100);
+      p.morale = clamp(p.morale + resultMorale(res, leaderOn), Math.min(p.morale, moraleFloor(p)), 100);
       if (!rating || !(starters.has(p.id) || subIn.has(p.id))) {
-        if (isUser && !p.out) p.morale = clamp(p.morale - (p.personality === 'ambicioso' ? 3 : p.personality === 'tranquilo' ? 0 : 1), p.personality === 'leal' ? 30 : 5, 100);
+        if (isUser && !p.out) p.morale = clamp(p.morale - (p.personality === 'ambicioso' ? 3 : p.personality === 'tranquilo' ? 0 : 1), Math.min(p.morale, moraleFloor(p)), 100);
         continue;
       }
       const part = subIn.has(p.id) ? (90 - subIn.get(p.id)!) / 90 : subOut.has(p.id) ? subOut.get(p.id)! / 90 : 1;
@@ -143,10 +152,16 @@ function applyMatch(c: Career, r: MatchResult, H: Club, A: Club) {
   }
 }
 
+/** Moral de toda la plantilla tras un resultado. Con un líder en el once, la derrota pesa menos (−2 en vez de −3). */
+export const resultMorale = (res: 'W' | 'D' | 'L', leaderOn: boolean) => (res === 'W' ? 3 : res === 'L' ? (leaderOn ? -2 : -3) : 0);
+
 /** Desgaste físico de un partido según el planteamiento y la parte jugada (0-1). La pantalla del descanso usa la misma cuenta. */
 export function matchFatigue(p: Pick<Player, 'age' | 'personality'>, approachFatigue: number, part: number) {
   return (19 + approachFatigue + (p.age > 30 ? 3 : 0) - (p.personality === 'profesional' ? 3 : 0)) * (0.4 + 0.6 * part);
 }
+
+/** Ingreso de palcos por partido en casa, en taquillas del club (9 partidos × 0,6 = lo que antes daban 18 jornadas × 0,3). */
+export const PALCOS_PER_HOME_MATCH = 0.6;
 
 export interface MatchdayOutcome { career: Career; result: MatchResult }
 
@@ -312,7 +327,10 @@ function completeCupTie(c: Career, r: MatchResult, rng: Rng): MatchdayOutcome {
     if (c.mods.cupBonus) { money(c, -c.mods.cupBonus, 'Prima a la plantilla por pasar de ronda'); moraleAll(c, 3); }
     fans(c, final ? (cup.id === 'europa' ? 12 : 8) : 2);
     board(c, final ? (cup.id === 'europa' ? 12 : 8) : 1);
-    if (final) { if (cup.id === 'copa') c.stats.cups++; else c.stats.euroTitles++; }
+    if (final) {
+      if (cup.id === 'copa') c.stats.cups++; else c.stats.euroTitles++;
+      remember(c, { subjectId: 'aficion', subjectName: `la afición del ${me.name}`, tone: 'pos', kind: 'hito', clubId: me.id, weight: 3, text: `${c.manager} ganó la ${cup.name} con el ${me.name} en la temporada ${c.season}.` });
+    }
   } else {
     fans(c, -2);
     board(c, cup.id === 'copa' && opp.division > me.division ? -5 : -1);
@@ -441,10 +459,10 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   // Finanzas de la jornada
   const fin = finances(c);
   const total = totalMatchdays(c);
-  if (home) money(c, roundMoney(fin.gate * gateMult(c.facilities) * (0.7 + (c.fans / 100) * 0.45) * (c.mods.stadiumNamed ? 0.9 : 1)), `Taquilla J${c.md}`);
-  if (hasFacility(c, 'palcos')) money(c, roundMoney(fin.gate * 0.3 * incomeFactor(c)), `Palcos y área comercial J${c.md}`);
-  money(c, roundMoney(((fin.sponsor + fin.tv) * incomeFactor(c)) / total), `TV y patrocinio J${c.md}`);
-  money(c, -roundMoney(wageBill(c) / total), `Salarios J${c.md}`);
+  if (home) money(c, Math.round(fin.gate * gateMult(c.facilities) * (0.7 + (c.fans / 100) * 0.45) * (c.mods.stadiumNamed ? 0.9 : 1)), `Taquilla J${c.md}`);
+  if (home && hasFacility(c, 'palcos')) money(c, Math.round(fin.gate * PALCOS_PER_HOME_MATCH * incomeFactor(c)), `Palcos y área comercial J${c.md}`);
+  money(c, Math.round(((fin.sponsor + fin.tv) * incomeFactor(c)) / total), `TV y patrocinio J${c.md}`);
+  money(c, -Math.round(wageBill(c) / total), `Salarios J${c.md}`);
   if (c.mods.loanLeft > 0) {
     money(c, -c.mods.loanPerMd, `Cuota del préstamo J${c.md}`);
     if (--c.mods.loanLeft === 0) c.mods.loanPerMd = 0;
@@ -496,6 +514,7 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
     joyaGoleadora: young ? { jugador: young.name, edad: young.age, golesTemporada: young.season.goals } : undefined,
     confianzaJunta: Math.round(c.board.confidence), animo: mood,
     palabra: memoryFacts(c),
+    reencuentro: reunion(c, opp.id),
   };
   const text = matchReport(facts, rng);
   const item = addNews(c, 'cronica', text, res === 'W' ? 'pos' : res === 'L' ? 'neg' : 'neu', { kind: 'cronica', facts: facts as unknown as Record<string, unknown> });

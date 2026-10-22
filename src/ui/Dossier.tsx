@@ -14,8 +14,8 @@ const PITCH: Record<string, string> = {
   salinas: 'Doce años en Segunda y una grada que no se rinde. La junta quiere volver a Primera ya.',
 };
 
-export function ClubDossier({ id, division, level, target, budget, note, on, pickLabel, onPick }: {
-  id: string; division: Division; level: number; target: number; budget: number; note?: string;
+export function ClubDossier({ id, division, level, target, budget, note, extreme, on, pickLabel, onPick }: {
+  id: string; division: Division; level: number; target: number; budget: number; note?: string; extreme?: boolean;
   on?: boolean; pickLabel: string; onPick: () => void;
 }) {
   const c = profile(id);
@@ -32,6 +32,7 @@ export function ClubDossier({ id, division, level, target, budget, note, on, pic
         <h3 className="dossier-name">{c.name}</h3>
         <span className="dossier-demand">Exige: <b>{objectiveLabel(target, division)}</b></span>
         {note && <span className="dossier-note">{note}</span>}
+        {extreme && <span className="dossier-extreme"><Icon name="alert" size={13} /><span><b>Reto extremo:</b> uno de los dos clubes más débiles de Tercera. Acabar en los dos últimos puestos cuesta el banquillo (el primer año decide la junta).</span></span>}
       </div>
       <p className="dossier-story">{PITCH[id] ?? clubFinances(id).story}</p>
       <p className="dossier-trait"><Icon name="user" size={13} /> {BOARD_TRAIT_LABEL[boardTrait(id)]}</p>

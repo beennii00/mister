@@ -2,7 +2,9 @@
 import { useState } from 'react';
 import type { Career, SeasonSummary } from '../game/types';
 import { DIVISION_NAME } from '../game/data';
-import { objectiveLabel, userClub } from '../game/league';
+import { lcFirst, objectiveLabel, userClub } from '../game/league';
+import { bestFinish, careerLength, seasonsText } from '../game/progression';
+import { dailyOutcome, scenarioOf } from '../game/daily';
 import { Icon, seasonLabel } from './kit';
 
 /** Balance de «La palabra del míster» (de una temporada o de toda la carrera). */
@@ -15,14 +17,35 @@ export function palabraBalance(c: Career, season?: number) {
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 const palabraLine = (kept: number, broken: number, cred: number) => `La palabra del míster: ${plural(kept, 'cumplida', 'cumplidas')}, ${plural(broken, 'rota', 'rotas')} · credibilidad ${Math.round(cred)}/100`;
 
-const header = (c: Career) => (c.daily ? `MÍSTER · Reto del día ${new Date().toLocaleDateString('es-ES')}` : 'MÍSTER');
+const header = (c: Career) => (c.daily ? `MÍSTER · Reto del día ${c.dailyDate ?? new Date().toISOString().slice(0, 10)}` : 'MÍSTER');
+
+/** Línea del reto del día para compartir: escenario, resultado y si fue el primer intento (el que vale para comparar). */
+export function dailyLine(c: Career): string {
+  const sc = scenarioOf(c), out = dailyOutcome(c);
+  if (!sc || !out?.done) return '';
+  return `${sc.title}: ${out.success ? '✔ superado' : '✘ no superado'} (${out.detail})${c.dailyAttempt && c.dailyAttempt > 1 ? ` · intento ${c.dailyAttempt}, no cuenta` : ' · primer intento'}`;
+}
+
+/** Cartel del resultado del reto del día (fin de temporada y fin de carrera). */
+export function DailyResult({ career }: { career: Career }) {
+  const sc = scenarioOf(career), out = dailyOutcome(career);
+  if (!sc || !out?.done) return null;
+  return (
+    <p className={`daily-result ${out.success ? 'ok' : 'ko'}`} role="status">
+      <b>Reto del día · {sc.title}</b>
+      <span>{out.success ? 'Superado' : 'No superado'} · {out.detail}</span>
+      <span className="muted small">{career.dailyAttempt && career.dailyAttempt > 1 ? `Intento ${career.dailyAttempt} de hoy: no cuenta para comparar` : 'Primer intento: es el que cuenta'}</span>
+    </p>
+  );
+}
 
 export function seasonShareText(c: Career, s: SeasonSummary): string {
   const me = userClub(c);
   const pb = palabraBalance(c, s.season);
   return [
     `${header(c)} · Temporada ${seasonLabel(s.year)}`,
-    `${me.name}: ${s.position}º en ${DIVISION_NAME[s.division ?? 1]} (objetivo ${objectiveLabel(s.target, s.division ?? 1).toLowerCase()} ${s.met ? '✔' : '✘'})`,
+    dailyLine(c),
+    `${me.name}: ${s.position}º en ${DIVISION_NAME[s.division ?? 1]} (objetivo ${lcFirst(objectiveLabel(s.target, s.division ?? 1))} ${s.met ? '✔' : '✘'})`,
     ...(s.cupRuns ?? []).map((run) => `${run.name}: ${run.reached}`),
     `${s.w}V ${s.d}E ${s.l}D · ${s.points} pts · goles ${s.gf}-${s.ga}`,
     [s.topScorer && `Pichichi: ${s.topScorer.name} (${s.topScorer.goals})`, s.bestPlayer && `MVP: ${s.bestPlayer.name} (${s.bestPlayer.avg.toFixed(2)})`].filter(Boolean).join(' · '),
@@ -33,11 +56,15 @@ export function seasonShareText(c: Career, s: SeasonSummary): string {
 export function careerShareText(c: Career): string {
   const me = userClub(c);
   const pb = palabraBalance(c);
-  const best = Math.min(...c.history.map((h) => h.position), 99);
+  const best = bestFinish(c);
+  const { seasons, partialMd } = careerLength(c);
+  const clubs = [...new Set([...c.history.map((h) => h.club), me.name].filter(Boolean))];
   return [
-    `${header(c)} · Fin de la era ${c.manager} en ${me.name}`,
-    `${c.season} ${c.season === 1 ? 'temporada' : 'temporadas'} · ${c.stats.wins}V ${c.stats.draws}E ${c.stats.losses}D · ${c.stats.titles} ${c.stats.titles === 1 ? 'título' : 'títulos'}${best < 99 ? ` · mejor puesto ${best}º` : ''}`,
-    c.firedReason ?? '',
+    c.retired ? `${header(c)} · ${c.manager} se retira` : `${header(c)} · Fin de la era ${c.manager} en ${me.name}`,
+    dailyLine(c),
+    [seasonsText(seasons, partialMd), `${c.stats.wins}V ${c.stats.draws}E ${c.stats.losses}D`, `${c.stats.titles} ${c.stats.titles === 1 ? 'título' : 'títulos'}`, best && `mejor puesto ${best.position}º en ${DIVISION_NAME[best.division]}`].filter(Boolean).join(' · '),
+    clubs.length > 1 ? `Banquillos: ${clubs.join(', ')}` : '',
+    c.retired ? '' : c.firedReason ?? '',
     palabraLine(pb.kept, pb.broken, c.credibility),
   ].filter(Boolean).join('\n');
 }

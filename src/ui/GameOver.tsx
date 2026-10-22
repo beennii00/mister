@@ -1,16 +1,26 @@
 import type { Career, Meta } from '../game/types';
-import { LEAGUE_NAME } from '../game/data';
-import { positionOf, userClub } from '../game/league';
-import { ACHIEVEMENTS, legacyPoints } from '../game/progression';
+import { DIVISION_NAME, LEAGUE_NAME } from '../game/data';
+import { userClub } from '../game/league';
+import { bestFinish, careerClubs, careerLength, earnedInCareer, legacyPoints, managerIdentity, seasonsText } from '../game/progression';
+import { keyDecisions } from '../game/season';
+import { ShareCard, careerCard } from './ShareCard';
 import { Crest, Icon, Meter, seasonLabel } from './kit';
 import { Cromo, Portrait, kitOf } from './art';
-import { ShareButton, careerShareText, palabraBalance } from './Share';
+import { DailyResult, ShareButton, careerShareText, palabraBalance } from './Share';
 
 export function GameOver({ career, meta, onNew }: { career: Career; meta: Meta; onNew: () => void }) {
   const me = userClub(career);
-  const earned = ACHIEVEMENTS.filter((a) => meta.unlocked[a.id]?.club === me.name);
-  const best = Math.min(positionOf(career), ...career.history.map((h) => h.position));
+  const earned = earnedInCareer(career, meta);
+  const best = bestFinish(career);
+  const { seasons, partialMd } = careerLength(career);
+  const span = seasonsText(seasons, partialMd);
   const relegated = career.firedReason?.includes('descendido');
+  const headline = career.retired ? 'Se retira' : relegated ? 'Descenso y cese' : 'Cese fulminante';
+  const seasonsDone = [...career.history, ...(career.pendingSeason ? [career.pendingSeason] : [])];
+  const identity = managerIdentity(career).slice(0, 2);
+  const clubs = careerClubs(career);
+  const milestones = career.memories.filter((m) => m.kind === 'hito' || (m.kind === 'club' && m.tone === 'neg')).slice(0, 5);
+  const defining = keyDecisions(seasonsDone.flatMap((h) => (h.decisions ?? []).map((d) => ({ ...d, md: h.season * 100 + d.md }))), 3);
   const pb = palabraBalance(career);
   const memory = career.memories[0];
   // El último héroe: el jugador que más ha rendido esta temporada
@@ -27,21 +37,26 @@ export function GameOver({ career, meta, onNew }: { career: Career; meta: Meta; 
       <section className="ed-front">
         <div className="ed-lead">
           <span className="pt-kicker"><Crest club={me} size={22} className="go-crest" /> Comunicado oficial de {me.name}</span>
-          <h1 className="ed-headline go-headline">{relegated ? 'Descenso y cese' : 'Cese fulminante'}</h1>
-          <p className="ed-deck">{career.manager} deja el banquillo tras {career.season} {career.season === 1 ? 'temporada' : 'temporadas'}.</p>
-          <blockquote className="go-quote">
-            <p>«{career.firedReason}»</p>
-            <cite>Presidencia del {me.name}</cite>
-          </blockquote>
+          <h1 className="ed-headline go-headline">{headline}</h1>
+          <p className="ed-deck">{career.retired
+            ? `${career.manager} rechaza las ofertas del paro y pone fin a su carrera ${span ? `tras ${span}` : 'antes de completar una temporada'}.`
+            : `${career.manager} deja el banquillo ${span ? `tras ${span}` : 'antes de completar una temporada'}.`}</p>
+          {career.firedReason && (
+            <blockquote className="go-quote">
+              <p>«{career.firedReason}»</p>
+              <cite>{career.retired ? 'Su último cese' : `Presidencia del ${me.name}`}</cite>
+            </blockquote>
+          )}
+          <DailyResult career={career} />
           <dl className="go-stats">
-            <div><dt>Temporadas</dt><dd>{career.season}</dd></div>
-            <div><dt>Mejor puesto</dt><dd>{best}º</dd></div>
+            <div><dt>Temporadas</dt><dd>{seasons}{partialMd ? <small> +{partialMd} j.</small> : null}</dd></div>
+            <div><dt>Mejor puesto</dt><dd>{best ? <>{best.position}º <small>{DIVISION_NAME[best.division]}</small></> : '—'}</dd></div>
             <div><dt>Títulos</dt><dd>{career.stats.titles}</dd></div>
             <div><dt>Balance</dt><dd>{career.stats.wins}V {career.stats.draws}E {career.stats.losses}D</dd></div>
           </dl>
-          {career.history.length > 0 && (
+          {seasonsDone.length > 0 && (
             <ul className="go-history">
-              {career.history.map((h) => <li key={h.season}><span>{seasonLabel(h.year)}</span><b>{h.position}º</b><em className={h.met ? 'pos' : 'neg'}>{h.met ? 'Objetivo cumplido' : 'Objetivo fallado'}</em></li>)}
+              {seasonsDone.map((h) => <li key={h.season}><span>{seasonLabel(h.year)}</span><b>{h.position}º</b><span className="go-club">{h.club ?? me.name}{h.division ? ` · ${DIVISION_NAME[h.division]}` : ''}</span><em className={h.met ? 'pos' : 'neg'}>{h.met ? 'Objetivo cumplido' : 'Objetivo fallado'}</em></li>)}
             </ul>
           )}
         </div>
@@ -58,6 +73,29 @@ export function GameOver({ career, meta, onNew }: { career: Career; meta: Meta; 
             </div>
           )}
         </aside>
+      </section>
+
+      <section className="ed-arc go-career" aria-label="La carrera">
+        <div>
+          <h3 className="pt-col-head">El míster que fue</h3>
+          {identity.length ? (
+            <ul className="go-identity">
+              {identity.map((x) => <li key={x.id}><b>{x.title}</b><small>{x.why}</small></li>)}
+            </ul>
+          ) : <p className="palabra-empty">Una carrera corta: no dio tiempo a forjar una identidad.</p>}
+          <h3 className="pt-col-head pt-gap">Banquillos</h3>
+          <ul className="go-clubs">
+            {clubs.map((x, i) => <li key={`${x.clubId}-${i}`}><span>{x.name}</span><small>{x.seasons ? `${x.seasons} ${x.seasons === 1 ? 'temporada' : 'temporadas'}${x.best ? ` · mejor ${x.best.position}º en ${DIVISION_NAME[x.best.division]}` : ''}` : 'temporada a medias'}</small></li>)}
+          </ul>
+        </div>
+        <div className="ed-decisions">
+          <h3 className="pt-col-head">Lo que se recordará</h3>
+          {milestones.length === 0 && defining.length === 0 && <p className="palabra-empty">Sin hitos que contar todavía.</p>}
+          <ol>
+            {milestones.map((m) => <li key={m.id} className={`tone-${m.tone}`}><span className="md-chip">T{m.season}</span><span><b>{m.text}</b></span></li>)}
+            {defining.map((d, i) => <li key={`d${i}`} className={`tone-${d.tone}`}><span className="md-chip">T{Math.floor(d.md / 100)}</span><span><b>{d.title}</b><small>{d.choice}</small></span></li>)}
+          </ol>
+        </div>
       </section>
 
       <div className="ed-cols ed-cols-2">
@@ -81,7 +119,10 @@ export function GameOver({ career, meta, onNew }: { career: Career; meta: Meta; 
       </div>
 
       <div className="ed-cta">
-        <ShareButton text={careerShareText(career)} label={career.daily ? 'Compartir el reto del día' : 'Compartir mi carrera'} />
+        <div className="share-pair">
+          <ShareCard data={careerCard(career)} file="mister-carrera" />
+          <ShareButton text={careerShareText(career)} label={career.daily ? 'Compartir el reto del día' : 'Compartir mi carrera (texto)'} />
+        </div>
         <div className="se-cta">
           <button className="btn btn-play btn-xl" onClick={onNew}>Buscar nuevo banquillo <Icon name="play" size={14} /></button>
         </div>
@@ -89,3 +130,4 @@ export function GameOver({ career, meta, onNew }: { career: Career; meta: Meta; 
     </div>
   );
 }
+

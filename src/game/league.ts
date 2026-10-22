@@ -129,3 +129,5 @@ export function objectiveLabel(target: number, d: Division = 1): string {
 
 /** El objetivo actual de la junta, en palabras. */
 export const objectiveText = (c: Career) => objectiveLabel(c.board.target, userDivision(c));
+/** Para usar una etiqueta dentro de una frase: solo la inicial en minúscula, sin tocar «Primera», «Tercera»… */
+export const lcFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);

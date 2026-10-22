@@ -193,8 +193,9 @@ describe('eventos nuevos', () => {
   const NEW_EVENTS = ['filtracion', 'pelea_entreno', 'fiesta_nocturna', 'virus', 'fondo_inversor', 'ultras', 'patrocinador_estilo', 'ojeador_joya', 'rival_ataca', 'arbitraje', 'prima_terceros', 'rotacion_copa', 'prima_ronda'];
   const fingerprint = (c: Career) => JSON.stringify([c.balance, c.board, c.fans, c.mods, c.lineup, userClub(c).approach, userClub(c).squad.map((p) => [p.id, p.ovr, p.pot, p.morale, p.out, p.fitness, p.form])]);
 
-  test('el catálogo pasa de 12 a 25 eventos', () => {
-    expect(EVENT_IDS).toHaveLength(25);
+  test('el catálogo tiene 25 eventos propios y el hueco del dilema de la IA', () => {
+    expect(EVENT_IDS.filter((id) => id !== 'dilema_ia')).toHaveLength(25);
+    expect(EVENT_IDS).toContain('dilema_ia');
     for (const id of NEW_EVENTS) expect(EVENT_IDS).toContain(id);
   });
 

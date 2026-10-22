@@ -87,7 +87,7 @@ describe('promesa de intocable (no_sell)', () => {
     expect(promise(c, pr.id).status).toBe('broken');
     expect(c.fans).toBeLessThanOrEqual(fans - 10);
     expect(c.board.confidence).toBeLessThan(boardConf);
-    expect(c.memories[0]).toMatchObject({ subjectId: 'aficion', tone: 'neg', text: `Prometió que ${star.name} no se vendería y lo vendió.` });
+    expect(c.memories.find((m) => m.promiseId === pr.id)).toMatchObject({ subjectId: 'aficion', tone: 'neg', text: `Prometió que ${star.name} no se vendería y lo vendió.` });
   });
 
   test('pending → kept al cerrar la temporada si sigue en el club', () => {

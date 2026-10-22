@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { DEFAULT_MODEL, contradiction, narrate, validateNarrative } from '../server/ai';
+import { DEFAULT_MODEL, contradiction, inventDilemma, narrate, scoreTimeline, validateNarrative } from '../server/ai';
+import { incoherentResult } from '../src/game/dilemmas';
 import { applyNarrative } from '../src/narrativeClient';
 import { createCareer } from '../src/game/career';
 
@@ -106,6 +107,44 @@ describe('proveedor Claude (API simulada)', () => {
     expect(await narrate('noticia', { tema: 'y', n: 3 })).toBeNull();
   });
 
+  test('eventos: la IA reescribe también las opciones si cuadran con las del juego', async () => {
+    const ev = {
+      tipo: 'filtracion', titular: 'Un topo en el vestuario', situacion: 'La charla del último partido sale publicada palabra por palabra.', club: 'Real Montalbán CF',
+      opciones: [{ nombre: 'Buscar al topo', detalle: 'Cero confianza hasta que aparezca.', efectos: ['Vestuario −4', 'Junta +3'] }, { nombre: 'Cerrar filas', detalle: 'El grupo es lo primero.', efectos: ['Vestuario +3'] }],
+    };
+    const text = { title: 'Alguien habla más de la cuenta en el vestuario', body: 'La charla del último partido ha salido publicada y en el vestuario todos sospechan de todos. El míster tiene que mover ficha.', quote: '' };
+    reply = () => message(JSON.stringify({ ...text, opciones: [{ label: 'Perseguir la filtración', desc: 'Mano dura hasta dar con el responsable.' }, { label: 'Proteger al grupo', desc: 'Nada de cazas de brujas: el grupo primero.' }] }));
+    const out = await narrate('evento', ev);
+    expect(out?.options?.map((o) => o.label)).toEqual(['Perseguir la filtración', 'Proteger al grupo']);
+    expect((lastBody.output_config as { format: { schema: { properties: Record<string, unknown> } } }).format.schema.properties.opciones).toBeDefined();
+    // Si faltan opciones, se conservan las del juego pero el titular y el cuerpo valen
+    reply = () => message(JSON.stringify({ ...text, opciones: [{ label: 'Perseguir la filtración', desc: 'Mano dura hasta dar con el responsable.' }] }));
+    const partial = await narrate('evento', { ...ev, n: 2 });
+    expect(partial?.title).toBe(text.title);
+    expect(partial?.options).toBeUndefined();
+  });
+
+  test('dilemas: acepta uno equilibrado del catálogo y descarta nombres inventados o efectos fuera de catálogo', async () => {
+    const f = { club: 'Real Montalbán CF', jugadores: [{ nombre: 'Hugo Iturbe', puesto: 'DC' }], recientes: ['El Montalbán gana en el Alcázar'] };
+    const good = {
+      tema: 'vestuario', protagonista: 'jugador', jugador: 'Hugo Iturbe', title: 'Hugo Iturbe quiere tirar los penaltis',
+      body: 'Hugo Iturbe ha pedido ser el lanzador de penaltis y el vestuario está dividido. Espera una respuesta antes del próximo partido.',
+      opciones: [
+        { label: 'Darle los penaltis', desc: 'Confías en su golpeo y lo anuncias en el vestuario.', result: 'Iturbe sonríe; el anterior lanzador, no tanto.', headline: 'Iturbe será el nuevo lanzador', a_favor: ['jugador_mas'], en_contra: ['vestuario_menos'] },
+        { label: 'Mantener al lanzador', desc: 'Las jerarquías del vestuario se respetan.', result: 'El grupo lo agradece, pero Iturbe se queda con la espina.', headline: 'El míster no cambia de lanzador', a_favor: ['vestuario_mas'], en_contra: ['jugador_menos'] },
+      ],
+    };
+    reply = () => message(JSON.stringify(good));
+    expect(await inventDilemma(f)).toMatchObject({ topic: 'vestuario', role: 'jugador', player: 'Hugo Iturbe' });
+    expect(JSON.stringify(lastBody.output_config)).toContain('jugador_menos');
+    reply = () => message(JSON.stringify({ ...good, body: 'Pedro Gómez, el representante, presiona para que Hugo Iturbe tire los penaltis del equipo esta temporada.' }));
+    expect(await inventDilemma(f)).toBeNull();
+    reply = () => message(JSON.stringify({ ...good, opciones: [good.opciones[0], { ...good.opciones[1], en_contra: ['ganar_liga'] }] }));
+    expect(await inventDilemma(f)).toBeNull();
+    reply = () => message(JSON.stringify({ ...good, opciones: [good.opciones[0], { ...good.opciones[1], en_contra: [] }] })); // sin precio
+    expect(await inventDilemma(f)).toBeNull();
+  });
+
   test('el cliente sustituye el texto local solo cuando hay respuesta válida', () => {
     const c = createCareer({ manager: 'Test', clubId: 'montalban', difficulty: 'normal', seed: 1 });
     const req = c.narratives[0];
@@ -114,5 +153,27 @@ describe('proveedor Claude (API simulada)', () => {
     expect(kept.narratives).toHaveLength(0);
     const patched = applyNarrative(c, req, { title: 'Nuevo titular de la IA', body: 'Cuerpo generado por la IA a partir de los hechos.' });
     expect(patched.news[0]).toMatchObject({ title: 'Nuevo titular de la IA', ai: true });
+  });
+});
+
+describe('regresiones del validador (rechazos observados con la API real)', () => {
+  const facts = {
+    marcador: 'SD Castrillo 2-1 CD Alameda del Río', homeTeam: 'SD Castrillo', awayTeam: 'CD Alameda del Río',
+    goles: [{ minuto: 20, jugador: 'Nacho Varela', equipo: 'SD Castrillo' }, { minuto: 55, jugador: 'Andrés Cuero', equipo: 'CD Alameda del Río' }, { minuto: 88, jugador: 'Nacho Varela', equipo: 'SD Castrillo' }],
+  };
+  test('acepta marcadores intermedios reales y sigue rechazando los inventados', () => {
+    expect(scoreTimeline(facts)).toEqual(expect.arrayContaining(['1-0', '1-1', '2-1']));
+    expect(validateNarrative({ title: 'Varela decide en el 88', body: 'Del 1-0 al 1-1 y, al final, un 2-1 que vale oro para el SD Castrillo ante el CD Alameda del Río.', quote: '' }, facts)).not.toBeNull();
+    expect(validateNarrative({ title: 'Varela decide en el 88', body: 'El SD Castrillo llegó a ir 2-0 antes del 2-1 final ante el CD Alameda del Río.', quote: '' }, facts)).toBeNull();
+  });
+  test('un salto de línea entre titular y cuerpo no fabrica un nombre propio («Castrillo Un»)', () => {
+    expect(contradiction('Noche grande en SD Castrillo\nUn aficionado lloraba en la grada.', facts)).toBeNull();
+    expect(contradiction('Gol de Nacho Varela\nLe abrazó todo el banquillo.', facts)).toBeNull();
+    expect(contradiction('Noche grande\nPedro Gómez lo celebró.', facts)).toMatch(/nombre/);
+  });
+  test('el resultado de un dilema no puede anunciar consecuencias que no aplica', () => {
+    expect(incoherentResult('La junta toma nota y el presidente se queja en privado.', ['aficion_mas', 'vestuario_menos'])).toMatch(/junta/);
+    expect(incoherentResult('La junta toma nota y el presidente sonríe.', ['junta_mas', 'vestuario_menos'])).toBeNull();
+    expect(incoherentResult('Iturbe sonríe; el anterior lanzador, no tanto.', ['jugador_mas', 'vestuario_menos'])).toBeNull();
   });
 });

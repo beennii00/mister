@@ -85,12 +85,15 @@ describe('la pirámide de tres divisiones', () => {
     for (const d of [1, 2, 3] as const) expect(divisionClubs(next, d)).toHaveLength(10);
   });
 
-  test('acabar en el fondo de Tercera es cese directo; sin prestigio, también el final', () => {
-    const withName = forceSeason(fresh('minera', 4), false, 90, 70);
+  test('acabar en el fondo de Tercera es cese directo (desde el segundo año con el club); sin prestigio, también el final', () => {
+    const graced = forceSeason(fresh('minera', 4), false, 90, 70);
+    expect(graced.phase).toBe('season_end');  // primer año: lo decide la confianza de la junta
+    const secondYear = startNextSeason(graced, []);
+    const withName = forceSeason(secondYear, false, 90, 70);
     expect(withName.phase).toBe('unemployed');
     expect(withName.firedReason).toMatch(/fondo de Tercera/);
     expect(withName.jobOffers).toHaveLength(2);
-    const nobody = forceSeason(fresh('minera', 4), false, 90, 40);
+    const nobody = forceSeason(secondYear, false, 90, 40);
     expect(nobody.phase).toBe('fired');
     expect(nobody.jobOffers).toHaveLength(0);
   });
