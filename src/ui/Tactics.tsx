@@ -201,7 +201,7 @@ export function Tactics({ career, mutate }: { career: Career; mutate: (fn: (c: C
                   <li key={p.id}>
                     <button disabled className="is-off">
                       <PlayerFace p={p} club={club} size={30} />
-                      <span className="cand-name">{p.name} <StatusIcons p={p} /><small>{p.out?.kind === 'lesion' ? `Lesionado · ${p.out.matches} partido${p.out.matches === 1 ? '' : 's'}` : 'Sancionado'}</small></span>
+                      <span className="cand-name">{p.name} <StatusIcons p={p} /><small>{p.out?.kind === 'lesion' ? `Lesionado · ${p.out.matches} partido${p.out.matches === 1 ? '' : 's'}` : p.out?.kind === 'permiso' ? 'De permiso' : 'Sancionado'}</small></span>
                       <span />
                       <span className="cand-eff"><Ovr value={p.ovr} size="sm" /></span>
                     </button>

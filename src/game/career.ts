@@ -12,6 +12,7 @@ import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, m
 import { breakoutText, financeText, leaderText, matchReport, moodFrom, type MatchFacts } from './narrative';
 import { generateMarket, maybeIncomingOffer } from './transfers';
 import { maybeTriggerEvent } from './events';
+import { runFollowUps } from './events-more';
 import { checkChallenges, newChallenges } from './progression';
 import { aiTransferWindow, finishSeason, leaguePositions } from './season';
 import { memoryFacts, remember, trackPromises } from './promises';
@@ -486,6 +487,8 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
 
   // La palabra del míster: el motor comprueba cada promesa con lo que ha pasado en el campo
   trackPromises(c, r, rng);
+  // Decisiones de jornadas atrás que ahora dan su fruto (o su factura)
+  runFollowUps(c, rng);
 
   // Crónica
   const goals = r.events.filter((e) => e.type === 'gol');

@@ -14,10 +14,19 @@ const CAST: Record<string, { role: NpcRole; who: string }> = {
   rueda_prensa: { role: 'periodista', who: 'La prensa local' },
   aficion_critica: { role: 'aficionado', who: 'La peña de animación' },
   amistoso: { role: 'director', who: 'La secretaría técnica' },
+  duelo_directo: { role: 'director', who: 'El cuerpo técnico' }, final_temporada: { role: 'director', who: 'El cuerpo técnico' },
+  crisis_resultados: { role: 'periodista', who: 'La prensa local' }, buena_racha: { role: 'aficionado', who: 'La grada' },
+  aniversario: { role: 'presidente', who: 'El presidente' }, obras_retraso: { role: 'director', who: 'El jefe de obra' },
+  viaje_accidentado: { role: 'director', who: 'El delegado del equipo' }, pena_desplazamiento: { role: 'aficionado', who: 'La peña principal' },
+  temporal: { role: 'director', who: 'El jefe de mantenimiento' }, beneficencia: { role: 'presidente', who: 'El área social del club' },
+  documental: { role: 'patrocinador', who: 'La productora' }, chivato_rival: { role: 'agente', who: 'Un exempleado del rival' },
+  apuesta_tactica: { role: 'director', who: 'Tu segundo entrenador' },
 };
 const PLAYER_ROLE: Record<string, string> = {
   capitan_queja: 'Capitán', canterano_minutos: 'Canterano', joven_explota: 'Promesa', quiere_salir: 'Descontento',
   oferta_estrella: 'Pretendido', lesion_entreno: 'Lesionado', dilema_ia: 'Protagonista',
+  entrevista_radio: 'En boca de todos', jugador_redes: 'Polémica', renovacion_veterano: 'Veterano', veterano_mentor: 'Mentor',
+  problemas_personales: 'Asunto personal', convocatoria: 'Convocado',
 };
 /** En los dilemas de la IA, quién plantea el asunto lo decide ella (dentro de los retratos del juego). */
 const DILEMMA_CAST: Record<string, { role: NpcRole; who: string }> = {

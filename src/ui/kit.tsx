@@ -99,6 +99,7 @@ export function Rating({ value, mvp }: { value: number; mvp?: boolean }) {
 
 export function StatusIcons({ p }: { p: Player }) {
   if (!p.out) return null;
+  if (p.out.kind === 'permiso') return <span className="status st-away" title={`Ausente con permiso (${p.out.matches})`}><Icon name="user" size={11} />{p.out.matches}</span>;
   return p.out.kind === 'lesion'
     ? <span className="status st-inj" title={`Lesionado (${p.out.matches} partidos)`}><Icon name="cross" size={11} />{p.out.matches}</span>
     : <span className="status st-sus" title={`Sancionado (${p.out.matches})`}><Icon name="card" size={11} />{p.out.matches}</span>;

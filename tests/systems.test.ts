@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { createCareer, playMatchday } from '../src/game/career';
 import { EVENT_IDS, eventEligible, forceEvent, resolveEvent } from '../src/game/events';
+import { MORE_DEFS } from '../src/game/events-more';
 import { expiringPlayers, startNextSeason } from '../src/game/season';
 import { MAX_SQUAD, acceptOffer, buyPlayer, counterAmount, counterChance, counterOffer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
 import { makePlayer, roundMoney } from '../src/game/data';
@@ -223,6 +224,7 @@ describe('eventos', () => {
     rival_ataca: 'competitions.test.ts (eventos nuevos)', prima_terceros: 'competitions.test.ts (eventos nuevos)',
     presion_financiera: 'systems.test.ts (presión financiera)',
     dilema_ia: 'dilemmas.test.ts', junta_objetivo: 'systems.test.ts (objetivos de la junta)',
+    ...Object.fromEntries(MORE_DEFS.map((d) => [d.id, 'events-more.test.ts'])),
   };
   for (const id of EVENT_IDS) {
     test(`cada opción de «${id}» cambia el estado`, (ctx) => {

@@ -8,43 +8,13 @@ import { buildSheet, simulateMatch, aiApproach } from './sim';
 import { makeRng, clamp, hashString, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne, teamMorale } from './common';
 import { MAX_SQUAD, executeSale, maybeIncomingOffer, sellBlocker, squadRef } from './transfers';
+import { MORE_DEFS } from './events-more';
+import { type Draft, type EventDef, abs, findP, lastResults, needCash, neg, neu, pos, squad, starters, vary } from './eventkit';
 import { marketHasUpgrade, memoryFacts, promiseBlocker, promiseNoSell, promisePlayingTime, promisePoints, promiseSigning, promiseTag, trustNote, trusted, weakestLine } from './promises';
 
-interface Draft { kicker: string; title: string; body: string; playerId?: string; data: Record<string, number | string>; choices: EventChoice[] }
-
-interface EventDef {
-  id: string;
-  news: NewsKind;
-  cooldown: number;
-  weight(c: Career): number;
-  create(c: Career, rng: Rng): Draft | null;
-  resolve(c: Career, ev: GameEvent, choice: string, rng: Rng): string;
-  /** Titular de la Gaceta para cada opción, en voz de periódico (se calcula antes de resolver: el jugador puede irse). */
-  headlines(c: Career, ev: GameEvent, who: string): Record<string, string>;
-  /** Condición que se evalúa en vivo (al mostrar y al resolver), no solo al crear el evento. */
-  check?(c: Career, ev: GameEvent, choice: string): string | null;
-}
-
 const planCost = (c: Career) => roundMoney(Math.max(250_000, finances(c).budget * 0.05));
-const needCash = (c: Career, amount: number) => (c.balance < amount ? `Caja insuficiente (necesitas ${fmtMoney(amount)})` : null);
-
-const pos = (text: string): EffectTag => ({ text, tone: 'pos' });
-const neg = (text: string): EffectTag => ({ text, tone: 'neg' });
-const neu = (text: string): EffectTag => ({ text, tone: 'neu' });
-const squad = (c: Career) => userClub(c).squad;
-const findP = (c: Career, id?: string | number) => squad(c).find((p) => p.id === id);
-const lastResults = (c: Career, n: number) =>
-  c.results.slice(-n).map((r) => {
-    const home = r.home === c.clubId;
-    const gf = home ? r.hg : r.ag, ga = home ? r.ag : r.hg;
-    return gf > ga ? 'W' : gf < ga ? 'L' : 'D';
-  });
 /** Objetivo en palabras, en la división del usuario. */
 const objOf = (c: Career, t: number) => objectiveLabel(t, userDivision(c));
-/** Titulares disponibles ahora mismo. */
-const starters = (c: Career) => c.lineup.map((id) => findP(c, id ?? undefined)).filter((p): p is Player => !!p && !p.out);
-/** Una de varias redacciones del mismo hecho, elegida por semilla y jornada sin consumir el azar de la partida. */
-const vary = <T>(c: Career, id: string, versions: T[]): T => versions[hashString(`${c.seed}:${abs(c)}:${id}`) % versions.length];
 
 // ——— Dilemas de la IA: efectos del catálogo cerrado aplicados con magnitudes fijas ———
 const TOPIC_LABEL: Record<Dilemma['topic'], string> = { vestuario: 'Vestuario', junta: 'Junta directiva', prensa: 'Prensa', finanzas: 'Finanzas', cantera: 'Cantera' };
@@ -1012,6 +982,8 @@ const DEFS: EventDef[] = [
     },
   },
 
+  ...MORE_DEFS,
+
   // ——— Dilema inventado por la IA (solo si hay alguno en la reserva) ———
   {
     id: 'dilema_ia', news: 'vestuario', cooldown: 3,
@@ -1095,7 +1067,16 @@ function youngCandidates(c: Career) {
   return squad(c).filter((p) => p.age <= 20 && p.pot >= p.ovr + 8 && !c.lineup.includes(p.id) && !p.out && p.season.apps < Math.max(1, c.md / 2));
 }
 
-const abs = (c: Career) => c.season * 100 + c.md;
+
+/**
+ * Papeletas de una situación según lo vista que está: cada vez que ha salido en la carrera pesa la mitad, y si ya salió
+ * esta temporada, un tercio más. Los dilemas de la IA son siempre nuevos y no se penalizan.
+ */
+export function freshness(c: Pick<Career, 'eventLog' | 'eventCount' | 'season'>, id: string): number {
+  if (id === 'dilema_ia') return 1;
+  const thisSeason = c.eventLog[id] !== undefined && Math.floor(c.eventLog[id] / 100) === c.season;
+  return Math.pow(0.5, c.eventCount?.[id] ?? 0) * (thisSeason ? 0.3 : 1);
+}
 
 /** Tras cada jornada: con cierta probabilidad aparece un evento que exige decisión. */
 export function maybeTriggerEvent(c: Career, rng: Rng, chance = 0.6) {
@@ -1106,14 +1087,13 @@ export function maybeTriggerEvent(c: Career, rng: Rng, chance = 0.6) {
     return d.weight(c) > 0;
   });
   if (!eligible.length) return;
-  // Lo que ya salió esta temporada tiene muchas menos papeletas: así rotan más situaciones
-  const seen = (id: string) => c.eventLog[id] !== undefined && Math.floor(c.eventLog[id] / 100) === c.season;
-  const def = rng.weighted(eligible, (d) => d.weight(c) * (seen(d.id) && d.id !== 'dilema_ia' ? 0.3 : 1));
+  const def = rng.weighted(eligible, (d) => d.weight(c) * freshness(c, d.id));
   const draft = def.create(c, rng);
   if (!draft) return;
   const ev: GameEvent = { id: `e${abs(c)}-${def.id}`, def: def.id, season: c.season, md: c.md, ai: false, ...draft };
   c.events.push(ev);
   c.eventLog[def.id] = abs(c);
+  c.eventCount = { ...c.eventCount, [def.id]: (c.eventCount?.[def.id] ?? 0) + 1 };
   if (def.id === 'dilema_ia') { ev.ai = true; return; } // ya lo escribió la IA
   const player = draft.playerId ? findP(c, draft.playerId) : undefined;
   c.narratives.push({

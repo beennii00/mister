@@ -15,8 +15,9 @@ import { Shell, type Screen } from './ui/Shell';
 import { Dashboard } from './ui/Dashboard';
 import { Squad } from './ui/Squad';
 import { Tactics } from './ui/Tactics';
-import { Transfers } from './ui/Transfers';
-import { League } from './ui/League';
+// Pestañas que no se ven al arrancar: se cargan al abrirlas
+const Transfers = lazy(() => import('./ui/Transfers').then((m) => ({ default: m.Transfers })));
+const League = lazy(() => import('./ui/League').then((m) => ({ default: m.League })));
 import { News } from './ui/News';
 import { Achievements } from './ui/Achievements';
 const Matchday = lazy(() => import('./ui/Matchday').then((m) => ({ default: m.Matchday })));
@@ -24,7 +25,7 @@ import { EventModal, OutcomeModal } from './ui/EventModal';
 const SeasonEnd = lazy(() => import('./ui/SeasonEnd').then((m) => ({ default: m.SeasonEnd })));
 const GameOver = lazy(() => import('./ui/GameOver').then((m) => ({ default: m.GameOver })));
 const Unemployed = lazy(() => import('./ui/Unemployed').then((m) => ({ default: m.Unemployed })));
-import { ClubPage } from './ui/ClubPage';
+const ClubPage = lazy(() => import('./ui/ClubPage').then((m) => ({ default: m.ClubPage })));
 import { Recovery } from './ui/Recovery';
 import { Modal, Icon } from './ui/kit';
 import { QuickSimSummary } from './ui/QuickSimSummary';
@@ -271,7 +272,7 @@ export default function App() {
     }[screen];
     base = (
       <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onAbandon={() => setConfirmNew(true)} ai={ai}>
-        {page}
+        <Suspense fallback={<div className="screen-loading" role="status">Cargando…</div>}>{page}</Suspense>
       </Shell>
     );
   }

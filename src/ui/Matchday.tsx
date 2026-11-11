@@ -234,7 +234,7 @@ function Halftime({ career, live, onResume }: { career: Career; live: LiveMatch;
   const subbedOut = new Set(S.subs.map((x) => x.out));
   const discarded = me.squad
     .filter((p) => !onField.has(p.id) && !available.some((x) => x.id === p.id) && !subs.some((s) => s.in === p.id))
-    .map((p) => ({ p, why: S.sentOff.includes(p.id) ? 'expulsado' : subbedOut.has(p.id) ? 'ya sustituido' : p.out?.kind === 'lesion' ? 'lesionado' : p.out ? 'sancionado' : 'no convocado' }));
+    .map((p) => ({ p, why: S.sentOff.includes(p.id) ? 'expulsado' : subbedOut.has(p.id) ? 'ya sustituido' : p.out?.kind === 'lesion' ? 'lesionado' : p.out?.kind === 'permiso' ? 'de permiso' : p.out ? 'sancionado' : 'no convocado' }));
 
   const clear = () => { setOut(''); setInn(''); };
   const addSub = (outId: string, inId: string) => {

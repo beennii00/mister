@@ -34,7 +34,7 @@ export interface Player {
   academy: boolean;
   boughtFor?: number;
   signedSeason?: number;
-  out?: { kind: 'lesion' | 'sancion'; matches: number };
+  out?: { kind: 'lesion' | 'sancion' | 'permiso'; matches: number };   // permiso: ausencia pactada (familia, selección)
   season: SeasonStats;
   startOvr: number;    // media al empezar la temporada
 }
@@ -248,6 +248,16 @@ export interface EventChoice {
   disabled?: string;
 }
 
+/** Continuación de una decisión: se resuelve tras la jornada `at` (temporada·100 + jornada) si el míster sigue en el club. */
+export interface FollowUp {
+  def: string;                 // evento que la originó
+  choice: string;
+  at: number;
+  clubId: string;
+  playerId?: string;
+  data: Record<string, number | string>;
+}
+
 export interface GameEvent {
   id: string;
   def: string;
@@ -378,6 +388,9 @@ export interface Career {
   news: NewsItem[];
   events: GameEvent[];        // pendientes de decisión
   eventLog: Record<string, number>;
+  eventCount?: Record<string, number>;   // veces que ha salido cada evento en la carrera (para no repetirlos)
+  variantUse?: Record<string, number>;   // redacciones ya usadas de cada situación (rotan en vez de repetirse)
+  followUps?: FollowUp[];     // consecuencias de una decisión que llegan jornadas después
   dilemmas?: Dilemma[];       // dilemas inventados por la IA, en reserva hasta que el motor saque uno
   market: MarketPlayer[];
   offers: Offer[];
