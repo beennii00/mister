@@ -3,7 +3,7 @@ import type { Career, MarketPlayer, Offer, Player } from './types';
 import { FOREIGN_CLUBS, POSITION_LABEL, assignNumbers, boardTrait, baseWage, emptySeason, playerValue, roundMoney, uid } from './data';
 import { club, userClub } from './league';
 import { makeRng, clamp, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
+import { addNews, board, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne, shiftBond } from './common';
 import { pickIdol } from './club';
 import { rumorText, saleText, signingText } from './narrative';
 import { onSale, onSigning, remember, renewBlocker, stanceOf } from './promises';
@@ -227,6 +227,7 @@ export function renewContract(career: Career, playerId: string): TxResult {
     const t = renewalTerms(p, stanceOf(c, p.id));
     p.wage = t.wage;
     p.contract = t.years;
+    shiftBond(p, 6);
     moraleOne(p, 8);
     if (c.idolId === p.id) fans(c, 4); // renovar al ídolo dispara el apoyo
     return { ok: true, msg: `${p.name} renueva ${t.years} temporadas (${fmtMoney(t.wage)}/año).` };

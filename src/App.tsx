@@ -26,6 +26,7 @@ import { EventModal, OutcomeModal } from './ui/EventModal';
 const SeasonEnd = lazy(() => import('./ui/SeasonEnd').then((m) => ({ default: m.SeasonEnd })));
 const GameOver = lazy(() => import('./ui/GameOver').then((m) => ({ default: m.GameOver })));
 const Unemployed = lazy(() => import('./ui/Unemployed').then((m) => ({ default: m.Unemployed })));
+const Vestuario = lazy(() => import('./ui/Vestuario').then((m) => ({ default: m.Vestuario })));
 const ClubPage = lazy(() => import('./ui/ClubPage').then((m) => ({ default: m.ClubPage })));
 import { Recovery } from './ui/Recovery';
 import { Modal, Icon } from './ui/kit';
@@ -264,6 +265,7 @@ export default function App() {
     const page = {
       inicio: <Dashboard career={career} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} />,
       plantilla: <Squad career={career} act={act} go={setScreen} />,
+      vestuario: <Vestuario career={career} act={act} mutate={mutate} />,
       tacticas: <Tactics career={career} mutate={mutate} />,
       club: <ClubPage career={career} act={act} />,
       fichajes: <Transfers career={career} act={act} />,

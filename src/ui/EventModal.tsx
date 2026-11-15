@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Career, GameEvent } from '../game/types';
+import type { Career, EffectTag, GameEvent } from '../game/types';
 import { choiceBlocker } from '../game/events';
 import { userClub } from '../game/league';
 import { AiBadge, Icon, Modal } from './kit';
@@ -76,11 +76,7 @@ export function EventModal({ career, event, onChoose, onLater }: { career: Caree
                     <span className="opt-main">
                       <b className="opt-label">{text.choices[i]?.label ?? ch.label}</b>
                       <span className="opt-desc">{text.choices[i]?.desc ?? ch.desc}</span>
-                      <span className="opt-notes">
-                        {ch.effects.map((e, k) => e.promise
-                          ? <span key={k} className="note note-promise"><i aria-hidden="true">✎</i>{e.text}</span>
-                          : <span key={k} className={`note note-${e.tone}`}><i aria-hidden="true">{MARK[e.tone]}</i><span className="sr-only">{SR[e.tone]}</span>{e.text}</span>)}
-                      </span>
+                      <EffectNotes effects={ch.effects} />
                       {blocker && <em className="opt-block">No disponible: {blocker}</em>}
                     </span>
                   </button>
@@ -92,6 +88,17 @@ export function EventModal({ career, event, onChoose, onLater }: { career: Caree
         </article>
       </div>
     </Modal>
+  );
+}
+
+/** Efectos de una opción: a favor, en contra y promesas. */
+export function EffectNotes({ effects }: { effects: EffectTag[] }) {
+  return (
+    <span className="opt-notes">
+      {effects.map((e, k) => e.promise
+        ? <span key={k} className="note note-promise"><i aria-hidden="true">✎</i>{e.text}</span>
+        : <span key={k} className={`note note-${e.tone}`}><i aria-hidden="true">{MARK[e.tone]}</i><span className="sr-only">{SR[e.tone]}</span>{e.text}</span>)}
+    </span>
   );
 }
 

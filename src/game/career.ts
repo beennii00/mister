@@ -14,6 +14,7 @@ import { generateMarket, maybeIncomingOffer } from './transfers';
 import { refreshMarket } from './market';
 import { maybeTriggerEvent } from './events';
 import { runFollowUps } from './events-more';
+import { vestuarioTick } from './vestuario';
 import { checkChallenges, newChallenges } from './progression';
 import { aiTransferWindow, finishSeason, leaguePositions } from './season';
 import { memoryFacts, remember, trackPromises } from './promises';
@@ -426,6 +427,7 @@ function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOu
   settleCupRounds(c, rng);
 
   // Recuperación física, bajas cumplidas y moral de la IA
+  const recovered = new Set<string>();
   for (const cl of [...c.clubs, ...c.guests]) {
     const isUser = cl.id === c.clubId;
     for (const p of cl.squad) {
@@ -433,19 +435,19 @@ function completeMatchday(c: Career, userRes: MatchResult, rng: Rng): MatchdayOu
       p.fitness = clamp(Math.round(p.fitness + (100 - p.fitness) * rec + (p.personality === 'profesional' ? 3 : 0)), 30, 100);
       if (p.out && wasOut.has(p.id)) {
         p.out.matches--;
-        if (p.out.matches <= 0) delete p.out;
+        if (p.out.matches <= 0) { if (isUser && p.out.kind === 'lesion') recovered.add(p.id); delete p.out; }
       }
       if (!isUser) p.morale = Math.round(60 + (p.morale - 60) * 0.9);
     }
   }
 
-  postMatchUser(c, userRes, strength, leaderId, before[0]?.clubId, rng);
+  postMatchUser(c, userRes, strength, leaderId, before[0]?.clubId, rng, recovered);
   if (c.phase === 'season') ensureLineup(c); // sustituye a lesionados y sancionados
   c.seed = rng.state;
   return { career: c, result: userRes };
 }
 
-function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>, leaderId: string | undefined, prevLeader: string | undefined, rng: Rng) {
+function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>, leaderId: string | undefined, prevLeader: string | undefined, rng: Rng, recovered: Set<string>) {
   const me = userClub(c);
   const { home, gf, ga, res } = resultOf(r, c.clubId);
   const opp = club(c, home ? r.away : r.home);
@@ -491,6 +493,8 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   trackPromises(c, r, rng);
   // Decisiones de jornadas atrás que ahora dan su fruto (o su factura)
   runFollowUps(c, rng);
+  // El vestuario habla: mensajes de los jugadores y lo que pesa no contestarlos
+  vestuarioTick(c, r, recovered, c.md >= total);
 
   // Crónica
   const goals = r.events.filter((e) => e.type === 'gol');

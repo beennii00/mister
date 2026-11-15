@@ -29,6 +29,11 @@ export const moraleFloor = (p: Pick<Player, 'personality'>) => (p.personality ==
 export function moraleAll(c: Career, delta: number) {
   for (const p of userClub(c).squad) p.morale = clamp(p.morale + delta, Math.min(p.morale, moraleFloor(p)), 100);
 }
+/** Vínculo con el míster (0-100, 50 por defecto). */
+export const bondOf = (p: Pick<Player, 'bond'>) => p.bond ?? 50;
+export function shiftBond(p: Player, delta: number) {
+  p.bond = clamp(Math.round(bondOf(p) + delta), 0, 100);
+}
 export function moraleOne(p: Player, delta: number) {
   p.morale = clamp(p.morale + (p.personality === 'leal' && delta < 0 ? delta * 0.6 : delta), Math.min(p.morale, moraleFloor(p)), 100);
 }

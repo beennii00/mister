@@ -2,15 +2,17 @@ import { useState, type ReactNode } from 'react';
 import type { Career } from '../game/types';
 import { DIVISION_NAME } from '../game/data';
 import { nextFixture, positionLabel, totalMatchdays, userClub } from '../game/league';
+import { awaitingReply } from '../game/vestuario';
 import { fmtMoney } from '../game/common';
 import { Crest, Icon, PressSeal, seasonLabel, type AiState } from './kit';
 import { SettingsModal } from './Settings';
 
-export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'jugada' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
+export type Screen = 'inicio' | 'plantilla' | 'vestuario' | 'tacticas' | 'jugada' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
 
 const NAV: { id: Screen; label: string; icon: string }[] = [
   { id: 'inicio', label: 'Inicio', icon: 'home' },
   { id: 'plantilla', label: 'Plantilla', icon: 'squad' },
+  { id: 'vestuario', label: 'Vestuario', icon: 'chat' },
   { id: 'tacticas', label: 'Tácticas', icon: 'tactics' },
   { id: 'jugada', label: 'Jugada', icon: 'bolt' },
   { id: 'club', label: 'Club', icon: 'shield' },
@@ -21,7 +23,7 @@ const NAV: { id: Screen; label: string; icon: string }[] = [
 ];
 
 const TITLES: Record<Screen, string> = {
-  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', jugada: 'La última jugada', club: 'El club', fichajes: 'Mercado de fichajes',
+  inicio: 'Despacho del míster', plantilla: 'Plantilla', vestuario: 'Vestuario', tacticas: 'Pizarra táctica', jugada: 'La última jugada', club: 'El club', fichajes: 'Mercado de fichajes',
   liga: 'Competiciones', noticias: 'Sala de prensa', logros: 'Logros y legado',
 };
 
@@ -33,7 +35,7 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
   const halftime = !!career.pendingMatch;
   const pending = career.events.length > 0 && !halftime;
   const fx = nextFixture(career);
-  const badge = (id: Screen) => (id === 'fichajes' && career.offers.length ? career.offers.length : 0);
+  const badge = (id: Screen) => (id === 'fichajes' ? career.offers.length : id === 'vestuario' ? awaitingReply(career) : 0);
 
   const [settings, setSettings] = useState(false);
   return (

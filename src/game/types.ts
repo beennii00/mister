@@ -30,6 +30,7 @@ export interface Player {
   form: number;        // media móvil de valoraciones (4-9.5)
   fitness: number;     // 0-100
   personality: Personality;
+  bond?: number;       // 0-100: vínculo con el míster (confianza acumulada; sin definir = 50). La moral es el ánimo de hoy
   number: number;
   academy: boolean;
   boughtFor?: number;
@@ -259,6 +260,32 @@ export interface FollowUp {
   data: Record<string, number | string>;
 }
 
+/** Lo que hace que un jugador escriba al míster. */
+export type ChatTopic = 'banquillo' | 'gol' | 'vuelta' | 'contrato' | 'moral' | 'oferta' | 'oportunidad' | 'capitan';
+
+export interface ChatMsg {
+  id: string;
+  at: number;                  // jornada absoluta (temporada·100 + jornada)
+  from: 'jugador' | 'mister' | 'nota';
+  text: string;
+  ai?: boolean;
+}
+
+/** Mensaje del jugador que espera respuesta. Si caduca sin contestar, pesa en el vínculo. */
+export interface ChatPrompt {
+  topic: ChatTopic;
+  at: number;
+  expires: number;
+}
+
+export interface ChatThread {
+  msgs: ChatMsg[];
+  prompt?: ChatPrompt;
+  unread?: boolean;
+  last?: Partial<Record<ChatTopic | 'charla', number>>;   // última jornada absoluta de cada tema (enfriamiento)
+  seq?: number;                // contador para los id de mensaje
+}
+
 export interface GameEvent {
   id: string;
   def: string;
@@ -341,8 +368,8 @@ export interface SeasonSummary {
 
 export interface NarrativeRequest {
   id: string;
-  kind: 'cronica' | 'noticia' | 'evento' | 'temporada';
-  target: 'news' | 'event' | 'season';
+  kind: 'cronica' | 'noticia' | 'evento' | 'temporada' | 'mensaje';
+  target: 'news' | 'event' | 'season' | 'chat';
   targetId: string;
   facts: Record<string, unknown>;
 }
@@ -400,6 +427,8 @@ export interface Career {
   eventCount?: Record<string, number>;   // veces que ha salido cada evento en la carrera (para no repetirlos)
   variantUse?: Record<string, number>;   // redacciones ya usadas de cada situación (rotan en vez de repetirse)
   followUps?: FollowUp[];     // consecuencias de una decisión que llegan jornadas después
+  chats?: Record<string, ChatThread>;   // conversaciones con cada jugador de la plantilla actual
+  talks?: { at: number; used: number }; // charlas que ha abierto el míster en la jornada `at`
   dilemmas?: Dilemma[];       // dilemas inventados por la IA, en reserva hasta que el motor saque uno
   market: MarketPlayer[];
   jugada?: { at: number; score: number; grade: string };   // sesión táctica de la jornada `at` (solo la primera da premio)

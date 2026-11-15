@@ -36,6 +36,7 @@ const ICONS: Record<string, ReactNode> = {
   bolt: <path d="M13 2L4 14h7l-1 8 9-12h-7z" />,
   settings: <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4" />,
   logout: <path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" />,
+  chat: <><path d="M4 5h16v11H10l-5 4v-4H4z" /><path d="M8 9.5h8M8 12.5h5" /></>,
   heart: <path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z" />,
   doc: <><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v4h4M10 12h5M10 16h5" /></>,
   pulse: <path d="M3 12h4l2-5 4 10 2-5h6" />,

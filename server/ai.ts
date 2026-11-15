@@ -4,7 +4,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { DILEMMA_ROLES, DILEMMA_TOPICS, EFFECTS, EFFECT_KEYS, validateDilemma, type Dilemma } from '../src/game/dilemmas';
 
-export const NARRATIVE_KINDS = ['cronica', 'noticia', 'evento', 'temporada'] as const;
+export const NARRATIVE_KINDS = ['cronica', 'noticia', 'evento', 'temporada', 'mensaje'] as const;
 export type NarrativeKind = (typeof NARRATIVE_KINDS)[number];
 export interface Narrative { title: string; body: string; quote?: string; options?: { label: string; desc: string }[] }
 
@@ -30,6 +30,7 @@ const INSTRUCTIONS: Record<NarrativeKind, string> = {
   cronica: 'Escribe la crónica del partido. "title": titular con gancho (máx. 90 caracteres). "body": 2-3 párrafos (máx. 140 palabras) que cuenten el partido usando solo goles, minutos, estadísticas y contexto dados. Si hay "reencuentro", el míster se cruzaba con un club de su pasado: menciónalo con lo que diga ese campo. "quote": una frase breve y verosímil del entrenador, coherente con el ánimo.',
   noticia: 'Escribe una noticia breve sobre el "tema" indicado. "title": titular (máx. 90 caracteres). "body": 1-2 párrafos (máx. 110 palabras). "quote": opcional, una frase del protagonista o del entrenador si encaja.',
   evento: 'Reescribe esta situación del club como una filtración de prensa o un aviso del director deportivo, con tensión. "title": titular corto (máx. 70 caracteres). "body": 2-4 frases (máx. 80 palabras) que planteen el dilema sin decidir por el entrenador, sin enumerar las opciones y sin añadir cifras. Deja "quote" vacío. "opciones": reescribe cada una de las "opciones", en el mismo orden y sin quitar ni añadir ninguna: "label" es la decisión del entrenador en infinitivo (máx. 50 caracteres) y "desc" lo que supone (máx. 140 caracteres), fiel a su "detalle" y a sus "efectos" pero sin cifras.',
+  mensaje: '',
   temporada: 'Escribe el reportaje de cierre de temporada. "title": titular (máx. 90 caracteres). "body": 3 párrafos (máx. 170 palabras) con balance, protagonistas y lo que viene. "quote": opcional, del entrenador.',
 };
 
@@ -49,6 +50,26 @@ const EVENT_SCHEMA = {
   required: ['title', 'body', 'quote', 'opciones'],
   additionalProperties: false,
 };
+
+// ——— Mensajes de jugadores al míster: la IA solo les da voz propia ———
+const CHAT_SYSTEM = `Escribes los mensajes que los futbolistas de MÍSTER, un juego de gestión de fútbol ambientado en una liga ficticia, envían a su entrenador por el móvil. Español de España, registro oral y natural.
+
+Reglas inquebrantables:
+- Reescribe el "texto" con la voz del jugador según su "personalidad", su "moral" y su "vinculo" con el entrenador, sin cambiar lo que pide ni lo que cuenta la "situacion".
+- No añadas hechos: ni cifras, ni nombres propios, ni resultados, ni lesiones, ni ofertas que no estén en el JSON.
+- Si hay "recuerdos" con este jugador, puedes aludir a ellos con naturalidad, sin inventar nada.
+- Habla en primera persona y trata al entrenador de usted o de «míster».
+- Una a tres frases, máximo 240 caracteres. Texto plano, sin emojis ni markdown.`;
+const MESSAGE_SCHEMA = { type: 'object', properties: { texto: TEXT }, required: ['texto'], additionalProperties: false };
+
+/** Mensaje de un jugador reescrito: corto y sin datos que el motor no haya dado. */
+export function checkMessage(raw: unknown, facts: Record<string, unknown>): Narrative | string {
+  const t = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).texto : undefined;
+  if (typeof t !== 'string') return 'falta el texto';
+  const body = clean(t).replace(/^[«"“]|[»"”]$/g, '');
+  if (body.length < 10 || body.length > 300) return 'longitud no válida';
+  return contradiction(body, facts) ?? { title: '', body };
+}
 
 // ——— Dilemas nuevos: la IA inventa la situación; los efectos salen de un catálogo cerrado ———
 // A favor y en contra van en listas separadas: el propio formato obliga a ponerle precio a cada decisión.
@@ -268,6 +289,14 @@ export function narrate(kind: NarrativeKind, facts: Record<string, unknown>, all
 }
 
 async function generate(kind: NarrativeKind, facts: Record<string, unknown>): Promise<Narrative | null> {
+  if (kind === 'mensaje') {
+    const raw = await callModel(kind, CHAT_SYSTEM, `Hechos del motor del juego (JSON):
+${JSON.stringify(facts)}`, MESSAGE_SCHEMA);
+    if (raw === null) return null;
+    const out = checkMessage(raw, facts);
+    if (typeof out === 'string') { reject(kind, out); return null; }
+    return out;
+  }
   const raw = await callModel(kind, SYSTEM, `${INSTRUCTIONS[kind]}\n\nHechos del motor del juego (JSON):\n${JSON.stringify(facts)}`, kind === 'evento' ? EVENT_SCHEMA : SCHEMA);
   if (raw === null) return null;
   const out = checkNarrative(raw, facts);

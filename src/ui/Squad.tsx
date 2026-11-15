@@ -2,9 +2,10 @@ import { useState } from 'react';
 import type { Career, Player, Position } from '../game/types';
 import { PERSONALITIES, POSITION_LABEL, playerValue } from '../game/data';
 import { userClub } from '../game/league';
-import { fmtMoney, squadRoles, teamMorale } from '../game/common';
+import { bondOf, fmtMoney, squadRoles, teamMorale } from '../game/common';
 import { quickSalePrice, quickSell, renewContract, renewalTerms, sellBlocker } from '../game/transfers';
 import { playerBond, renewBlocker, stanceOf } from '../game/promises';
+import { bondLabel } from '../game/vestuario';
 import { playerHonours, potentialRange } from '../game/club';
 import { BondNote } from './Palabra';
 import { Cromo } from './art';
@@ -188,6 +189,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           <div><span>Forma</span><b><FormValue value={p.form} /></b><Meter value={p.form - 4} max={5.5} tone="auto" /></div>
           <div><span>Moral</span><b>{p.morale}</b><Meter value={p.morale} tone="auto" /></div>
           <div><span>Físico</span><b>{p.fitness}%</b><Meter value={p.fitness} tone="auto" /></div>
+          {own && <div><span>Vínculo</span><b title={bondLabel(bondOf(p)).text}>{bondOf(p)}</b><Meter value={bondOf(p)} tone="auto" /></div>}
         </div>
         <dl className="ps-stats">
           <div><dt>Partidos</dt><dd>{s.apps}</dd></div>

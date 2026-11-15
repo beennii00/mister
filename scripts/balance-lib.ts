@@ -4,6 +4,7 @@
 // (usan el automático), no negocian contraofertas y fichan con una regla simple.
 import { createCareer, playMatchday } from '../src/game/career';
 import { availableChoices, resolveEvent } from '../src/game/events';
+import { answerChat, replyOptions } from '../src/game/vestuario';
 import { acceptJob, startNextSeason } from '../src/game/season';
 import { autoRenewIds, sackLine } from '../src/game/jobs';
 import { PROJECTS, officeAction, officeBlocker, projectBlocker, startProject } from '../src/game/club';
@@ -52,6 +53,11 @@ function resolveAll(c: Career, run: CareerRun): Career {
     const ev = c.events[0];
     run.events++;
     c = resolveEvent(c, ev.id, pickChoice(c, ev)).career;
+  }
+  // Los mensajes del vestuario se contestan con el mismo criterio (sin prometer nada)
+  for (const id of Object.keys(c.chats ?? {})) {
+    const opts = replyOptions(c, id).filter((o) => !o.disabled && !o.effects.some((e) => e.promise));
+    if (opts.length) c = answerChat(c, id, [...opts].sort((a, b) => score(b.effects.map((e) => e.tone)) - score(a.effects.map((e) => e.tone)))[0].id).career;
   }
   return c;
 }

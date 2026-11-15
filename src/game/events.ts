@@ -6,7 +6,7 @@ import { EFFECTS, validateDilemma, type Dilemma, type EffectKey } from './dilemm
 import { APPROACHES, FORMATIONS, autoLineup, effRating, posPenalty } from './team';
 import { buildSheet, simulateMatch, aiApproach } from './sim';
 import { makeRng, clamp, hashString, type Rng } from './rng';
-import { addNews, board, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne, teamMorale } from './common';
+import { addNews, board, bondOf, ensureLineup, fans, finances, fmtMoney, money, moraleAll, moraleOne, shiftBond, teamMorale } from './common';
 import { MAX_SQUAD, executeSale, maybeIncomingOffer, sellBlocker, squadRef } from './transfers';
 import { MORE_DEFS } from './events-more';
 import { type Draft, type EventDef, abs, findP, lastResults, needCash, neg, neu, pos, squad, starters, vary } from './eventkit';
@@ -475,9 +475,9 @@ const DEFS: EventDef[] = [
   {
     id: 'quiere_salir', news: 'vestuario', cooldown: 5,
     headlines: (_c, _ev, who) => ({ minutos: `El míster promete protagonismo a ${who}`, vender: `El club abre la puerta a ${who}`, convencer: `${who} se queda tras recibir una mejora`, ignorar: `El club ignora la petición de ${who}` }),
-    weight: (c) => (squad(c).some((p) => p.morale < 32 && p.personality !== 'leal' && !p.loan) ? 1.5 : 0),
+    weight: (c) => (squad(c).some((p) => wantsOut(p)) ? 1.5 : 0),
     create(c, rng) {
-      const p = rng.pick(squad(c).filter((x) => x.morale < 32 && x.personality !== 'leal' && !x.loan));
+      const p = rng.pick(squad(c).filter(wantsOut));
       return {
         kicker: 'Vestuario · Conflicto', playerId: p.id,
         ...vary(c, 'quiere_salir', [
@@ -1064,6 +1064,9 @@ export function queueDilemma(c: Career, raw: unknown): Career {
   return { ...c, dilemmas: [...(c.dilemmas ?? []), d].slice(-2) };
 }
 
+/** Quiere irse: está hundido, o a disgusto y sin ningún vínculo con el míster (los leales aguantan). */
+const wantsOut = (p: Player) => p.personality !== 'leal' && !p.loan && (p.morale < 32 || (p.morale < 50 && bondOf(p) <= 20));
+
 function youngCandidates(c: Career) {
   return squad(c).filter((p) => p.age <= 20 && p.pot >= p.ovr + 8 && !c.lineup.includes(p.id) && !p.out && p.season.apps < Math.max(1, c.md / 2));
 }
@@ -1129,7 +1132,9 @@ export function resolveEvent(career: Career, eventId: string, choiceId: string):
   const rng = makeRng(c.seed);
   const who = findP(c, ev.playerId)?.name;
   const title = (ev.playerId && !who ? undefined : def.headlines(c, ev, who ?? '')[choiceId]) ?? ev.title;
+  const before = new Map(squad(c).map((p) => [p.id, p.morale]));
   const outcome = def.resolve(c, ev, choiceId, rng);
+  bondFromDecision(c, before);
   c.events = c.events.filter((e) => e.id !== eventId);
   c.narratives = c.narratives.filter((n) => n.targetId !== eventId);
   const tones = choice.effects.map((e) => e.tone);
@@ -1139,6 +1144,18 @@ export function resolveEvent(career: Career, eventId: string, choiceId: string):
   c.seasonLog.decisions = [...(c.seasonLog.decisions ?? []), { md: ev.md, title, choice: choice.label, tone, weight }].slice(-12);
   c.seed = rng.state;
   return { career: c, outcome };
+}
+
+/**
+ * Lo que una decisión le hace a un jugador en concreto (no al grupo entero) también pesa en su vínculo con el míster:
+ * se descuenta el cambio general de moral y solo cuenta lo personal.
+ */
+function bondFromDecision(c: Career, before: Map<string, number>) {
+  const deltas = squad(c).filter((p) => before.has(p.id)).map((p) => ({ p, d: p.morale - before.get(p.id)! }));
+  if (!deltas.length) return;
+  const sorted = deltas.map((x) => x.d).sort((a, b) => a - b);
+  const common = sorted[Math.floor(sorted.length / 2)];
+  for (const { p, d } of deltas) if (Math.abs(d - common) >= 3) shiftBond(p, (d - common) * 0.5);
 }
 
 /** Opciones que se pueden elegir ahora mismo (para bots, tests y simulaciones). */

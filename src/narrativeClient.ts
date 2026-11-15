@@ -33,6 +33,11 @@ export function applyNarrative(c: Career, req: NarrativeRequest, text: AiText | 
       ...e, title: text.title, body: text.body, ai: true,
       choices: text.options?.length === e.choices.length ? e.choices.map((ch, i) => ({ ...ch, label: text.options![i].label, desc: text.options![i].desc })) : e.choices,
     } : e));
+  } else if (req.target === 'chat') {
+    // Solo cambia la voz del mensaje del jugador: quién escribe, cuándo y qué se le puede contestar lo decide el juego
+    next.chats = Object.fromEntries(Object.entries(c.chats ?? {}).map(([id, t]) => [id, t.msgs.some((m) => m.id === req.targetId)
+      ? { ...t, msgs: t.msgs.map((m) => (m.id === req.targetId ? { ...m, text: text.body, ai: true } : m)) }
+      : t]));
   } else if (req.target === 'season' && c.pendingSeason?.story.id === req.targetId) {
     next.pendingSeason = { ...c.pendingSeason, story: { ...c.pendingSeason.story, title: text.title, body: text.body, ai: true } };
   }

@@ -98,6 +98,9 @@ export function switchClub(c: Career, clubId: string, target: number, midSeason:
   c.events = [];
   c.jobOffers = [];
   c.dilemmas = [];  // los dilemas en reserva se escribieron para el club anterior
+  delete c.chats;   // las conversaciones eran con la plantilla anterior (el vínculo se queda en cada jugador)
+  delete c.talks;
+  delete c.followUps;
   c.facilities = initFacilities(clubId, cl.division);
   c.idolId = pickIdol(cl.squad);
   c.mods = { ...c.mods, loanPerMd: 0, loanLeft: 0, staffCuts: false, sponsorClause: 0, oppBoost: 0, pressBold: false, bonusMult: 1, stadiumNamed: false, cupBonus: 0, marginSeason: undefined };

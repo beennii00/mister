@@ -3,7 +3,7 @@
 import type { Career, EffectTag, Line, MatchResult, Memory, MisterPromise, Player, Position, PromiseKind } from './types';
 import { totalMatchdays, userClub } from './league';
 import { lineupPlayers } from './team';
-import { addNews, board, fans, moraleAll, moraleOne } from './common';
+import { addNews, board, bondOf, fans, moraleAll, moraleOne, shiftBond } from './common';
 import { clamp, type Rng } from './rng';
 import { promiseText } from './narrative';
 import { maybeIncomingOffer } from './transfers';
@@ -155,6 +155,8 @@ function resolve(c: Career, pr: MisterPromise, status: 'kept' | 'broken', rng: R
   let consequence = '';
   let voice = '';
   let subject = { id: pr.targetId, name: pr.targetName };
+  // Quien recibió la promesa no lo olvida: cumplirla une; romperla, mucho más
+  if (player) shiftBond(player, kept ? 10 : -15);
 
   switch (pr.kind) {
     case 'playing_time':
@@ -280,7 +282,11 @@ export function playerBond(c: Career, playerId: string): { promise?: MisterPromi
 /** Disposición a renovar: recela si le rompiste una promesa en la última temporada; confía si se la cumpliste. */
 export function stanceOf(c: Career, playerId: string): 'recela' | 'confia' | null {
   const m = c.memories.find((x) => x.subjectId === playerId && x.promiseId && x.season >= c.season - 1);
-  return m ? (m.tone === 'neg' ? 'recela' : 'confia') : null;
+  if (m) return m.tone === 'neg' ? 'recela' : 'confia';
+  // Sin promesas de por medio, manda el vínculo que se ha ido construyendo
+  const p = userClub(c).squad.find((x) => x.id === playerId);
+  const b = p ? bondOf(p) : 50;
+  return b <= 30 ? 'recela' : b >= 70 ? 'confia' : null;
 }
 
 /** Hechos de memoria para la narrativa (IA y plantillas locales): promesas y hasta 5 recuerdos con nombre, como mucho dos por protagonista. */
