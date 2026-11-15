@@ -76,6 +76,8 @@ describe('catálogo ampliado de eventos', () => {
 
   test('una situación ya vista pierde peso: no se repite mientras haya otras', () => {
     const c = stage();
+    // Punto de partida conocido: la situación aún no ha salido en esta carrera
+    c.eventCount = {}; delete c.eventLog.beneficencia;
     expect(freshness(c, 'beneficencia')).toBe(1);
     c.eventCount = { beneficencia: 1 };
     c.eventLog.beneficencia = abs(c) - 1;

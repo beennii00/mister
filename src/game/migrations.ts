@@ -5,8 +5,9 @@ import { CLUBS, DIFFICULTY, HOME_ADV, STYLE, makeClub, stadiumLevelFor } from '.
 import { computeTable, makeFixtures } from './league';
 import { pickIdol } from './club';
 import { makeRng, type Rng } from './rng';
+import { refreshMarket } from './market';
 
-export const SCHEMA = 6;
+export const SCHEMA = 7;
 
 type Raw = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -119,6 +120,13 @@ const MIGRATIONS: Record<number, (c: Raw) => Raw> = {
         ...c.pendingSeason,
       } } : {}),
     };
+  },
+  // v7: mercado vivo con mínimos por puesto, libres y cesiones. Los anuncios antiguos se conservan (son traspasos)
+  // y se reponen los puestos que se quedaron cortos; con su propio azar, sin tocar el de la partida.
+  6: (c) => {
+    const next: Raw = { ...c, version: 7, market: Array.isArray(c.market) ? c.market : [] };
+    if (Array.isArray(next.clubs) && next.clubs.some((cl: Raw) => cl.id === next.clubId)) refreshMarket(next as Career, makeRng((Number(c.seed) ^ 0x3a7c0) >>> 0), { expire: false });
+    return next;
   },
 };
 

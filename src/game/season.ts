@@ -9,7 +9,7 @@ import { clubStrength } from './team';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, markSeasonStart, money } from './common';
 import { seasonStoryText } from './narrative';
-import { generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
+import { MIN_SQUAD, generateMarket, maybeIncomingOffer, renewalTerms, squadRef } from './transfers';
 import { newChallenges } from './progression';
 import { closeSeasonPromises, memoryFacts, remember, renewBlocker, stanceOf } from './promises';
 
@@ -173,7 +173,7 @@ export const retireChance = (age: number) => (age >= 34 ? Math.min(1, (age - 33)
 /** Canteranos que suben del filial cada verano. */
 export const YOUTH_PER_SEASON = 2;
 
-export const expiringPlayers = (c: Career) => userClub(c).squad.filter((p) => p.contract <= 1);
+export const expiringPlayers = (c: Career) => userClub(c).squad.filter((p) => p.contract <= 1 && !p.loan);
 
 const NEEDS: Record<Position, number> = { POR: 2, DFC: 4, LAT: 3, MCD: 2, MC: 3, MCO: 1, EXT: 3, DC: 3 };
 
@@ -276,8 +276,10 @@ export function startNextSeason(career: Career, renewIds: string[], newClubId?: 
   // Envejecimiento, contratos y retiradas
   for (const cl of c.clubs) {
     const isUser = cl.id === c.clubId;
-    const leaving = new Map<Player, 'libre' | 'retiro'>();
+    const leaving = new Map<Player, 'libre' | 'retiro' | 'cesion'>();
     for (const p of cl.squad) {
+      // Los cedidos vuelven a su club (también los que dejó el míster en un banquillo anterior)
+      if (p.loan) { leaving.set(p, 'cesion'); continue; }
       if (isUser && p.contract <= 1) {
         if (renewIds.includes(p.id) && !renewBlocker(c, p)) { const t = renewalTerms(p, stanceOf(c, p.id)); p.wage = t.wage; p.contract = t.years; if (p.id === idolBefore) fans(c, 4); }
         else { leaving.set(p, 'libre'); continue; }
@@ -295,6 +297,7 @@ export function startNextSeason(career: Career, renewIds: string[], newClubId?: 
     cl.squad = cl.squad.filter((p) => !leaving.has(p));
     if (isUser) {
       for (const [p, why] of leaving) {
+        if (why === 'cesion') { addNews(c, 'mercado', { title: `${p.name} vuelve al ${p.loan!.from}`, body: `Termina la cesión de ${p.name}. El ${p.loan!.from} recupera a su jugador tras una temporada en ${cl.name}.` }, 'neu'); continue; }
         addNews(c, 'vestuario', why === 'retiro'
           ? { title: `${p.name} cuelga las botas`, body: `A los ${p.age} años, ${p.name} pone fin a su carrera. El club le despide con un homenaje en ${cl.stadium}.` }
           : { title: `${p.name} se despide del club`, body: `${p.name} termina contrato y abandona ${cl.name} con la carta de libertad. Gracias por todo.` }, 'neu');
@@ -333,13 +336,17 @@ export function startNextSeason(career: Career, renewIds: string[], newClubId?: 
   const ref = squadRef(me.squad);
   const academyBonus = (c.perks.includes('cantera') ? 6 : 0) + (c.clubId === 'puertoclaro' ? 4 : 0)
     + (boardTrait(c.clubId) === 'canterano' ? 4 : 0) + (hasFacility(c, 'residencia') ? 4 : 0);
-  const youth = Array.from({ length: YOUTH_PER_SEASON }, () => {
+  // Si la plantilla se ha quedado corta (fin de contratos, retiradas o cesiones que acaban), la cantera tapa los huecos
+  const short = Math.max(0, MIN_SQUAD - me.squad.length - YOUTH_PER_SEASON);
+  const shortest = () => (Object.keys(NEEDS) as Position[]).sort((a, b) => me.squad.filter((p) => p.pos === a).length - NEEDS[a] - (me.squad.filter((p) => p.pos === b).length - NEEDS[b]))[0];
+  const youth = Array.from({ length: YOUTH_PER_SEASON + short }, (_, i) => {
     const ovr = Math.max(45, ref - rng.int(12, 18) + (hasFacility(c, 'residencia') ? 2 : 0));
-    const p = makePlayer(rng, { pos: rng.pick(['DFC', 'LAT', 'MC', 'MCO', 'EXT', 'DC', 'POR', 'MCD'] as Position[]), age: rng.int(16, 17), ovr, pot: Math.min(92, ovr + rng.int(10, 28) + academyBonus), academy: true, nat: 'ESP' });
+    const p = makePlayer(rng, { pos: i >= YOUTH_PER_SEASON ? shortest() : rng.pick(['DFC', 'LAT', 'MC', 'MCO', 'EXT', 'DC', 'POR', 'MCD'] as Position[]), age: rng.int(16, 17), ovr, pot: Math.min(92, ovr + rng.int(10, 28) + academyBonus), academy: true, nat: 'ESP' });
     p.contract = 3;
+    if (i >= YOUTH_PER_SEASON) me.squad.push(p); // cuenta para el siguiente hueco
     return p;
   });
-  me.squad.push(...youth);
+  me.squad.push(...youth.slice(0, YOUTH_PER_SEASON));
   assignNumbers(me.squad);
   // El ídolo sigue si sigue en el club; si no, la grada elige a otro
   if (!me.squad.some((p) => p.id === c.idolId)) c.idolId = pickIdol(me.squad);

@@ -94,11 +94,11 @@ export function matchReport(f: MatchFacts, rng: Rng): Text {
   return { title: rng.pick(titles), body: [p1, p2, p3].join('\n\n'), quote: { text: rng.pick(quotes), by: f.mister } };
 }
 
-export function signingText(f: { jugador: string; edad: number; posicion: string; club: string; procedencia: string; precio: string; salario: string; contrato: number; media: number; potencial: number }, rng: Rng): Text {
+export function signingText(f: { jugador: string; edad: number; posicion: string; club: string; procedencia: string; precio: string; salario: string; contrato: number; media: number; potencial: number; operacion?: 'traspaso' | 'libre' | 'cesion' }, rng: Rng): Text {
   const young = f.edad <= 21;
   return {
     title: rng.pick([`Oficial: ${f.jugador} firma por ${f.club}`, `${f.club} cierra el fichaje de ${f.jugador}`, `${f.jugador}, nuevo jugador de ${f.club}`]),
-    body: `${f.club} ha hecho oficial la incorporación de ${f.jugador} (${f.edad} años, ${f.posicion.toLowerCase()}) procedente del ${f.procedencia} por ${f.precio}. Firma por ${f.contrato} temporadas con un salario de ${f.salario} anuales.\n\n${young ? `Una apuesta de futuro: los ojeadores le ven techo de ${f.potencial} y en el club confían en que explote pronto.` : `Llega para rendir desde el primer día: su nivel actual (${f.media}) le sitúa como opción inmediata para el once.`}`,
+    body: `${f.club} ha hecho oficial la incorporación de ${f.jugador} (${f.edad} años, ${f.posicion.toLowerCase()}) ${f.operacion === 'libre' ? `como agente libre, con una prima de fichaje de ${f.precio}. Firma por ${f.contrato} temporadas` : f.operacion === 'cesion' ? `cedido por el ${f.procedencia} hasta final de temporada, con un canon de ${f.precio}. Cobrará ${f.salario} anuales mientras dure la cesión` : `procedente del ${f.procedencia} por ${f.precio}. Firma por ${f.contrato} temporadas`}${f.operacion === 'cesion' ? '' : ` con un salario de ${f.salario} anuales`}.\n\n${young ? `Una apuesta de futuro: los ojeadores le ven techo de ${f.potencial} y en el club confían en que explote pronto.` : `Llega para rendir desde el primer día: su nivel actual (${f.media}) le sitúa como opción inmediata para el once.`}`,
   };
 }
 

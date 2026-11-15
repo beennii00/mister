@@ -18,6 +18,7 @@ import { Tactics } from './ui/Tactics';
 // Pestañas que no se ven al arrancar: se cargan al abrirlas
 const Transfers = lazy(() => import('./ui/Transfers').then((m) => ({ default: m.Transfers })));
 const League = lazy(() => import('./ui/League').then((m) => ({ default: m.League })));
+const Jugada = lazy(() => import('./ui/Jugada').then((m) => ({ default: m.Jugada })));
 import { News } from './ui/News';
 import { Achievements } from './ui/Achievements';
 const Matchday = lazy(() => import('./ui/Matchday').then((m) => ({ default: m.Matchday })));
@@ -269,6 +270,7 @@ export default function App() {
       liga: <League career={career} />,
       noticias: <News career={career} ai={ai} />,
       logros: <Achievements career={career} meta={meta} setMeta={setMeta} notify={notify} />,
+      jugada: <Jugada career={career} meta={meta} setMeta={setMeta} update={update} notify={notify} />,
     }[screen];
     base = (
       <Shell career={career} screen={screen} go={setScreen} onPlay={openMatch} onQuickSim={quickSim} onAbandon={() => setConfirmNew(true)} ai={ai}>

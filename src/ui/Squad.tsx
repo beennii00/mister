@@ -167,7 +167,7 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
           <div className="ps-id">
             <span className="kicker">{POSITION_LABEL[p.pos]} · {p.age} años</span>
             <h2 id="ps-name">{p.name}</h2>
-            <div className="ps-tags"><Nat code={p.nat} />{role && <Tag tone={ROLE_TONE[role] ?? 'neu'}>{role}</Tag>}{p.academy && <Tag tone="pos">Cantera</Tag>}{own && p.contract <= 1 && <Tag tone="neg">Último año</Tag>}<StatusIcons p={p} /></div>
+            <div className="ps-tags"><Nat code={p.nat} />{role && <Tag tone={ROLE_TONE[role] ?? 'neu'}>{role}</Tag>}{p.academy && <Tag tone="pos">Cantera</Tag>}{own && p.contract <= 1 && !p.loan && <Tag tone="neg">Último año</Tag>}{p.loan && <Tag tone="neu">Cedido por el {p.loan.from}</Tag>}<StatusIcons p={p} /></div>
           </div>
           <div className="ps-ovr">
             <Ovr value={p.ovr} size="lg" />
@@ -200,19 +200,19 @@ export function PlayerSheet({ career, p, role, onClose, act }: { career: Career;
         <dl className="ps-money">
           <div><dt>Valor de mercado</dt><dd>{fmtMoney(playerValue(p))}</dd></div>
           <div><dt>Salario</dt><dd>{fmtMoney(p.wage)}/año</dd></div>
-          <div><dt>Contrato</dt><dd className={p.contract <= 1 ? 'neg' : ''}>{p.contract} {p.contract === 1 ? 'temporada' : 'temporadas'}</dd></div>
+          <div><dt>Contrato</dt><dd className={p.contract <= 1 && !p.loan ? 'neg' : ''}>{p.loan ? 'Cedido hasta final de temporada' : `${p.contract} ${p.contract === 1 ? 'temporada' : 'temporadas'}`}</dd></div>
           {p.boughtFor !== undefined && <div><dt>Coste de fichaje</dt><dd>{fmtMoney(p.boughtFor)}</dd></div>}
         </dl>
         {own && act && (
           <div className="ps-actions">
-            <button className="btn btn-ghost" disabled={p.contract > 2 || !!noRenew} title={noRenew ?? (p.contract > 2 ? 'Solo se puede renovar con 2 o menos años de contrato' : '')} onClick={() => act((c) => renewContract(c, p.id))}>
+            <button className="btn btn-ghost" disabled={p.contract > 2 || !!noRenew || !!p.loan} title={noRenew ?? (p.contract > 2 ? 'Solo se puede renovar con 2 o menos años de contrato' : '')} onClick={() => act((c) => renewContract(c, p.id))}>
               Renovar · {terms.years} años a {fmtMoney(terms.wage)}/año{stance === 'recela' ? ' (+25%: recela)' : stance === 'confia' ? ' (−10%: confía en ti)' : ''}
             </button>
             {confirmSell ? (
-              <button className="btn btn-danger" onClick={() => act((c) => quickSell(c, p.id))}>Confirmar venta por {fmtMoney(quickSalePrice(p))}{breaksVow ? ' · rompe tu promesa' : ''}</button>
+              <button className="btn btn-danger" onClick={() => act((c) => quickSell(c, p.id))}>Confirmar venta por {fmtMoney(quickSalePrice(p, career.season))}{breaksVow ? ' · rompe tu promesa' : ''}</button>
             ) : (
               <button className="btn btn-ghost btn-sell" disabled={!!blocker} title={blocker ?? ''} onClick={() => setConfirmSell(true)}>
-                Venta rápida · {fmtMoney(quickSalePrice(p))}
+                Venta rápida · {fmtMoney(quickSalePrice(p, career.season))}
               </button>
             )}
           </div>

@@ -30,6 +30,7 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
   const me = userClub(career);
   const tbl = table(career);
   const expiring = expiringPlayers(career);
+  const loans = userClub(career).squad.filter((p) => p.loan);
   const [renew, setRenew] = useState<Set<string>>(() => new Set(expiring.filter((p) => p.age <= 30 && p.ovr >= 60).map((p) => p.id)));
   const writing = career.narratives.some((n) => n.targetId === s.story.id);
   const champion = clubOf(career, s.champion);
@@ -216,6 +217,7 @@ export function SeasonEnd({ career, onNext }: { career: Career; onNext: (renewId
 
       <section className="ed-contracts" aria-labelledby="ed-contratos">
         <h3 id="ed-contratos" className="pt-col-head">Contratos que terminan</h3>
+        {loans.length > 0 && <p className="small ed-loans">Vuelven a su club al acabar la cesión: {loans.map((p) => `${p.name} (${p.loan!.from})`).join(', ')}.</p>}
         {expiring.length === 0 ? <p className="muted small">Ningún contrato vence este verano.</p> : (
           <>
             <p className="muted small">Marca a quién quieres renovar. El resto se marchará libre.</p>

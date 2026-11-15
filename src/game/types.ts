@@ -37,6 +37,7 @@ export interface Player {
   out?: { kind: 'lesion' | 'sancion' | 'permiso'; matches: number };   // permiso: ausencia pactada (familia, selección)
   season: SeasonStats;
   startOvr: number;    // media al empezar la temporada
+  loan?: { from: string; season: number };   // cedido por otro club: vuelve a él al acabar esa temporada
 }
 
 export interface ClubIdentity {
@@ -272,10 +273,18 @@ export interface GameEvent {
   ai: boolean;
 }
 
+/** Tipo de operación: traspaso (se paga al club), libre (sin club: prima de fichaje) o cesión (vuelve a su club al acabar la temporada). */
+export type MarketDeal = 'traspaso' | 'libre' | 'cesion';
+/** Perfil con el que se genera un anuncio. */
+export type MarketProfile = 'promesa' | 'plenitud' | 'veterano' | 'ganga' | 'estrella';
+
 export interface MarketPlayer extends Player {
   fromClub: string;
-  price: number;
+  price: number;        // traspaso, prima de fichaje (libre) o canon de cesión: lo que se paga al firmar
   wageDemand: number;
+  deal?: MarketDeal;    // sin definir = traspaso (guardados anteriores)
+  profile?: MarketProfile;
+  until?: number;       // jornada absoluta (temporada·100 + jornada) en la que otro club se lo lleva
   hardened?: boolean;   // tras un regateo fallido: más caro y sin rebajas
   star?: boolean;       // fichaje de nivel superior al del once (caro, salario alto)
 }
@@ -393,6 +402,7 @@ export interface Career {
   followUps?: FollowUp[];     // consecuencias de una decisión que llegan jornadas después
   dilemmas?: Dilemma[];       // dilemas inventados por la IA, en reserva hasta que el motor saque uno
   market: MarketPlayer[];
+  jugada?: { at: number; score: number; grade: string };   // sesión táctica de la jornada `at` (solo la primera da premio)
   offers: Offer[];
   challenges: Challenge[];
   stats: CareerStats;
@@ -453,6 +463,7 @@ export interface Meta {
   perks: string[];
   careers: CareerRecord[];
   dailyLog?: Record<string, { scenario: string; attempts: number; first?: { success: boolean; detail: string } }>;
+  jugada?: { best: number; plays: number; daily?: Record<string, number> };   // récords de «La última jugada»
 }
 
 /** Ficha de una carrera terminada o abandonada. `best` es el mejor puesto final y `bestDiv` su división (0 si no acabó ninguna temporada). */

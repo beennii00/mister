@@ -5,7 +5,7 @@ import { MORE_DEFS } from '../src/game/events-more';
 import { expiringPlayers, startNextSeason } from '../src/game/season';
 import { MAX_SQUAD, acceptOffer, buyPlayer, counterAmount, counterChance, counterOffer, maybeIncomingOffer, quickSalePrice, quickSell, rejectOffer, renewContract, renewalTerms } from '../src/game/transfers';
 import { makePlayer, roundMoney } from '../src/game/data';
-import { divisionClubs, totalMatchdays, userClub } from '../src/game/league';
+import { divisionClubs, positionOf, totalMatchdays, userClub } from '../src/game/league';
 import { makeRng } from '../src/game/rng';
 import type { Career } from '../src/game/types';
 
@@ -252,10 +252,15 @@ describe('eventos', () => {
 });
 
 describe('objetivos de la junta (evento junta_objetivo)', () => {
-  // A mitad de temporada; el objetivo se fija para forzar cada variante (subir si vas 2+ puestos por encima, bajar si no)
+  // A mitad de temporada; el objetivo se fija para forzar cada variante (subir si vas 2+ puestos por encima, bajar si
+  // vas 3+ por debajo). La posición depende de la simulación, así que se busca una partida que sirva para cada caso.
   function midSeason(target: number): Career {
-    const c = play(fresh('puertoclaro', 3), 8);
-    return { ...c, board: { ...c.board, target, originalTarget: target, confidence: 50 } };
+    for (let seed = 3; seed < 40; seed++) {
+      const c = play(fresh('puertoclaro', seed), 8);
+      const p = positionOf(c);
+      if ((target > 1 && p <= target - 2) || (target === 1 && p >= target + 3)) return { ...c, board: { ...c.board, target, originalTarget: target, confidence: 50 } };
+    }
+    throw new Error('ninguna partida sirve para este objetivo');
   }
 
   test('subir el listón: aceptar endurece el objetivo un escalón con prima ×1,5; rechazar cuesta confianza', () => {

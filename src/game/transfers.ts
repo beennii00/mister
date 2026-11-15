@@ -1,6 +1,6 @@
 // Mercado de fichajes: generación de objetivos, compras, ventas, ofertas y renovaciones.
-import type { Career, MarketPlayer, Offer, Player, Position } from './types';
-import { FOREIGN_CLUBS, POSITION_LABEL, assignNumbers, boardTrait, baseWage, emptySeason, makePlayer, playerValue, roundMoney, uid } from './data';
+import type { Career, MarketPlayer, Offer, Player } from './types';
+import { FOREIGN_CLUBS, POSITION_LABEL, assignNumbers, boardTrait, baseWage, emptySeason, playerValue, roundMoney, uid } from './data';
 import { club, userClub } from './league';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, fmtMoney, money, moraleAll, moraleOne } from './common';
@@ -8,46 +8,15 @@ import { pickIdol } from './club';
 import { rumorText, saleText, signingText } from './narrative';
 import { onSale, onSigning, remember, renewBlocker, stanceOf } from './promises';
 import { dailyBlocker } from './daily';
+import { squadRef } from './market';
 
 export const MAX_SQUAD = 28;
 export const MIN_SQUAD = 16;
+/** Cedidos a la vez en la plantilla: vuelven todos a final de temporada, así que no pueden ser media plantilla. */
+export const MAX_LOANS = 5;
 
-const DESIRED: Record<Position, number> = { POR: 2, DFC: 4, LAT: 3, MCD: 2, MC: 3, MCO: 1, EXT: 3, DC: 3 };
-
-export function squadRef(squad: Player[]): number {
-  const top = [...squad].sort((a, b) => b.ovr - a.ovr).slice(0, 14);
-  return Math.round(top.reduce((s, p) => s + p.ovr, 0) / Math.max(1, top.length));
-}
-
-export function generateMarket(c: Career, rng: Rng): MarketPlayer[] {
-  const squad = userClub(c).squad;
-  const ref = squadRef(squad);
-  const count = (pos: Position) => squad.filter((p) => p.pos === pos).length;
-  const positions = Object.keys(DESIRED) as Position[];
-  const pickPos = () => rng.weighted(positions, (p) => 1 + Math.max(0, DESIRED[p] - count(p)) * 2.5);
-  const sellers = [...FOREIGN_CLUBS, ...c.clubs.filter((x) => x.id !== c.clubId).map((x) => x.name)];
-  const kinds: ('promesa' | 'top' | 'veterano' | 'ganga' | 'estrella')[] = [
-    ...Array(c.perks.includes('ojeadores') ? 7 : 4).fill('promesa'), ...Array(6).fill('top'), 'veterano', 'veterano', 'ganga', 'ganga', 'estrella',
-  ];
-  return kinds.map((k) => {
-    const pos = pickPos();
-    let age: number, ovr: number, pot: number;
-    if (k === 'promesa') { age = rng.int(17, 20); ovr = ref + rng.int(-13, -6); pot = ovr + rng.int(8, 20); }
-    else if (k === 'top') { age = rng.int(23, 28); ovr = ref + rng.int(-4, 5); pot = ovr + rng.int(0, 3); }
-    else if (k === 'veterano') { age = rng.int(31, 34); ovr = ref + rng.int(-1, 4); pot = ovr; }
-    else if (k === 'estrella') { age = rng.int(25, 29); ovr = ref + rng.int(6, 9); pot = ovr + rng.int(0, 2); }
-    else { age = rng.int(21, 30); ovr = ref + rng.int(-7, -2); pot = ovr + rng.int(0, 4); }
-    const p = makePlayer(rng, { pos, ovr, age, pot });
-    const value = playerValue(p);
-    return {
-      ...p,
-      fromClub: rng.pick(sellers),
-      price: roundMoney(value * (k === 'ganga' ? rng.float(0.7, 0.9) : k === 'estrella' ? rng.float(1.5, 1.8) : rng.float(1.05, 1.35))),
-      wageDemand: roundMoney(p.wage * (k === 'estrella' ? rng.float(1.4, 1.6) : rng.float(1.05, 1.3))),
-      ...(k === 'estrella' ? { star: true } : {}),
-    };
-  });
-}
+// El mercado vive en market.ts; se reexporta para no cambiar a quien ya lo importaba de aquí
+export { generateMarket, squadRef } from './market';
 
 export interface TxResult { career: Career; ok: boolean; msg: string }
 
@@ -76,6 +45,7 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     if (squad.length >= MAX_SQUAD) return { ok: false, msg: `Plantilla completa (máximo ${MAX_SQUAD}). Vende antes de fichar.` };
     const rule = dailyBlocker(c, 'fichar');
     if (rule) return { ok: false, msg: rule };
+    if (target.deal === 'cesion' && squad.filter((p) => p.loan).length >= MAX_LOANS) return { ok: false, msg: `Ya tienes ${MAX_LOANS} cedidos: es el máximo.` };
     if (haggle && target.hardened) return { ok: false, msg: `El ${target.fromClub} ya no admite rebajas por ${target.name}.` };
     const price = haggle ? roundMoney(target.price * (1 - HAGGLE_DISCOUNT)) : target.price;
     if (c.balance < price) return { ok: false, msg: `Presupuesto insuficiente: necesitas ${fmtMoney(price)} y tienes ${fmtMoney(c.balance)}.` };
@@ -87,11 +57,12 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
         return { ok: false, keep: true, msg: `Negociación rota: el ${target.fromClub} endurece su postura y ahora pide ${fmtMoney(target.price)} por ${target.name}.` };
       }
     }
-    const { fromClub, price: _p, wageDemand, hardened: _h, star: _s, ...base } = target;
+    const { fromClub, price: _p, wageDemand, hardened: _h, star: _s, deal = 'traspaso', profile: _pr, until: _u, ...base } = target;
     const p: Player = {
       ...base,
       wage: wageDemand,
-      contract: signingYears(base.age),
+      contract: deal === 'cesion' ? 1 : signingYears(base.age),
+      ...(deal === 'cesion' ? { loan: { from: fromClub, season: c.season } } : {}),
       morale: 78,
       boughtFor: price,
       signedSeason: c.season,
@@ -102,16 +73,17 @@ export function buyPlayer(career: Career, marketId: string, haggle = false): TxR
     squad.push(p);
     assignNumbers(squad);
     c.market = c.market.filter((m) => m.id !== marketId);
-    money(c, -price, `Fichaje: ${p.name}`);
+    money(c, -price, deal === 'libre' ? `Prima de fichaje: ${p.name}` : deal === 'cesion' ? `Cesión: ${p.name}` : `Fichaje: ${p.name}`);
     if (p.age < 21) c.stats.signedU21++;
     ensureLineup(c);
     onSigning(c, rng);
     const facts = {
       jugador: p.name, edad: p.age, posicion: POSITION_LABEL[p.pos], club: userClub(c).name, procedencia: fromClub,
-      precio: fmtMoney(price), salario: fmtMoney(wageDemand), contrato: p.contract, media: p.ovr, potencial: p.pot,
+      precio: fmtMoney(price), salario: fmtMoney(wageDemand), contrato: p.contract, media: p.ovr, potencial: p.pot, operacion: deal,
     };
     addNews(c, 'mercado', signingText(facts, rng), 'pos', { kind: 'noticia', facts: { tema: 'fichaje oficial', ...facts } });
-    return { ok: true, msg: `${p.name} firma por ${p.contract} temporadas por ${fmtMoney(price)}${haggle ? ' (rebaja conseguida)' : ''}.` };
+    const how = deal === 'cesion' ? `llega cedido hasta final de temporada (canon de ${fmtMoney(price)})` : deal === 'libre' ? `firma libre por ${p.contract} temporadas (prima de ${fmtMoney(price)})` : `firma por ${p.contract} temporadas por ${fmtMoney(price)}`;
+    return { ok: true, msg: `${p.name} ${how}${haggle ? ' (rebaja conseguida)' : ''}.` };
   });
 }
 
@@ -119,6 +91,7 @@ export function sellBlocker(c: Career, playerId: string): string | null {
   const squad = userClub(c).squad;
   const p = squad.find((x) => x.id === playerId);
   if (!p) return 'Jugador no encontrado.';
+  if (p.loan) return `Está cedido por el ${p.loan.from}: vuelve a su club al acabar la temporada.`;
   if (squad.length <= MIN_SQUAD) return `Plantilla mínima de ${MIN_SQUAD} jugadores.`;
   if (p.pos === 'POR' && squad.filter((x) => x.pos === 'POR').length <= 2) return 'Necesitas al menos dos porteros.';
   return null;
@@ -151,8 +124,14 @@ export function executeSale(c: Career, p: Player, amount: number, buyer: string,
   addNews(c, 'mercado', saleText(facts, rng), star ? 'neg' : 'neu', { kind: 'noticia', facts: { tema: 'venta de un jugador', ...facts } });
 }
 
-/** Venta inmediata: 80% del valor; un lesionado solo se coloca a mitad de precio. */
-export const quickSalePrice = (p: Player) => roundMoney(playerValue(p) * (p.out?.kind === 'lesion' ? 0.5 : 0.8));
+/**
+ * Venta inmediata: 80% del valor; un lesionado solo se coloca a mitad de precio. Quien llegó esta misma temporada no
+ * se revende por más de lo que costó (sin esto, fichar libres o gangas y venderlos al momento sería dinero gratis).
+ */
+export const quickSalePrice = (p: Player, season?: number) => {
+  const base = roundMoney(playerValue(p) * (p.out?.kind === 'lesion' ? 0.5 : 0.8));
+  return season !== undefined && p.signedSeason === season && p.boughtFor !== undefined ? Math.min(base, p.boughtFor) : base;
+};
 
 export function quickSell(career: Career, playerId: string): TxResult {
   return withRng(career, (c, rng) => {
@@ -160,7 +139,7 @@ export function quickSell(career: Career, playerId: string): TxResult {
     if (blocker) return { ok: false, msg: blocker };
     const p = userClub(c).squad.find((x) => x.id === playerId)!;
     const buyer = rng.pick([...FOREIGN_CLUBS, ...c.clubs.filter((x) => x.id !== c.clubId).map((x) => x.name)]);
-    const amount = quickSalePrice(p);
+    const amount = quickSalePrice(p, c.season);
     executeSale(c, p, amount, buyer, rng);
     return { ok: true, msg: `${p.name} vendido al ${buyer} por ${fmtMoney(amount)}.` };
   });
@@ -241,6 +220,7 @@ export function renewContract(career: Career, playerId: string): TxResult {
   return withRng(career, (c) => {
     const p = userClub(c).squad.find((x) => x.id === playerId);
     if (!p) return { ok: false, msg: 'Jugador no encontrado.' };
+    if (p.loan) return { ok: false, msg: `${p.name} está cedido: su futuro lo decide el ${p.loan.from}.` };
     if (p.contract > 2) return { ok: false, msg: `A ${p.name} aún le quedan ${p.contract} temporadas.` };
     const blocked = renewBlocker(c, p);
     if (blocked) return { ok: false, msg: blocked };
@@ -258,8 +238,10 @@ export function maybeIncomingOffer(c: Career, rng: Rng, force = false, playerId?
   if (!force && (c.offers.length >= 3 || !rng.chance(0.2))) return null;
   const squad = userClub(c).squad;
   const ref = squadRef(squad);
-  const p = playerId ? squad.find((x) => x.id === playerId) : rng.weighted(squad, (x) => Math.pow(clamp(x.ovr - ref + 10, 1, 30), 2) * (x.form / 6.5) * (x.age <= 23 ? 1.5 : 1));
-  if (!p || c.offers.some((o) => o.playerId === p.id)) return null;
+  // Nadie puja por un cedido; y por quien acaba de llegar, solo si el propio club lo pone en el escaparate
+  const pool = squad.filter((x) => !x.loan && x.signedSeason !== c.season);
+  const p = playerId ? squad.find((x) => x.id === playerId) : pool.length ? rng.weighted(pool, (x) => Math.pow(clamp(x.ovr - ref + 10, 1, 30), 2) * (x.form / 6.5) * (x.age <= 23 ? 1.5 : 1)) : undefined;
+  if (!p || p.loan || c.offers.some((o) => o.playerId === p.id)) return null;
   const buyer = rng.pick([...FOREIGN_CLUBS, ...c.clubs.filter((x) => x.id !== c.clubId && x.base > userClub(c).base - 3).map((x) => x.name)]);
   const amount = roundMoney(playerValue(p) * (mult ?? rng.float(0.95, 1.35)));
   const offer: Offer = { id: uid(rng, 'o'), playerId: p.id, fromClub: buyer, amount, expiresMd: c.md + 3 };

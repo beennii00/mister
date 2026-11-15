@@ -59,7 +59,8 @@ const DEFS: EventDef[] = [
     headlines: (_c, ev, who) => ({ aceptar: `${who} se marcha al ${ev.data.buyer}`, rechazar: `El míster cierra la puerta al ${ev.data.buyer}: ${who} no se vende`, intocable: `«${who} no se vende»: el míster lo declara intocable`, blindar: `El club blinda a ${who} tras el interés del ${ev.data.buyer}` }),
     weight: (c) => (c.md >= 3 && c.md <= totalMatchdays(c) - 3 ? 1.1 : 0),
     create(c, rng) {
-      const p = [...squad(c)].sort((a, b) => b.ovr - a.ovr)[0];
+      const p = [...squad(c)].filter((x) => !x.loan).sort((a, b) => b.ovr - a.ovr)[0];
+      if (!p) return null;
       const buyer = rng.pick(GIANT_CLUBS);
       const amount = roundMoney(playerValue(p) * rng.float(1.25, 1.5));
       const newWage = roundMoney(p.wage * 1.45);
@@ -306,9 +307,9 @@ const DEFS: EventDef[] = [
   {
     id: 'joven_explota', news: 'cantera', cooldown: 7,
     headlines: (_c, _ev, who) => ({ renovar: `El club blinda a ${who} con un contrato largo`, escaparate: `La cotización de ${who} se dispara`, calma: `${who} sigue trabajando en silencio` }),
-    weight: (c) => (squad(c).some((p) => p.age <= 21 && p.pot - p.ovr >= 5) ? 0.45 : 0),
+    weight: (c) => (squad(c).some((p) => p.age <= 21 && p.pot - p.ovr >= 5 && !p.loan) ? 0.45 : 0),
     create(c, rng) {
-      const p = rng.weighted(squad(c).filter((x) => x.age <= 21 && x.pot - x.ovr >= 5), (x) => x.pot - x.ovr);
+      const p = rng.weighted(squad(c).filter((x) => x.age <= 21 && x.pot - x.ovr >= 5 && !x.loan), (x) => x.pot - x.ovr);
       const gain = Math.min(rng.int(3, 5), p.pot - p.ovr + 2);
       const newWage = roundMoney(Math.max(p.wage, baseWage(p.ovr + gain, p.age)) * 1.4);
       return {
@@ -474,9 +475,9 @@ const DEFS: EventDef[] = [
   {
     id: 'quiere_salir', news: 'vestuario', cooldown: 5,
     headlines: (_c, _ev, who) => ({ minutos: `El míster promete protagonismo a ${who}`, vender: `El club abre la puerta a ${who}`, convencer: `${who} se queda tras recibir una mejora`, ignorar: `El club ignora la petición de ${who}` }),
-    weight: (c) => (squad(c).some((p) => p.morale < 32 && p.personality !== 'leal') ? 1.5 : 0),
+    weight: (c) => (squad(c).some((p) => p.morale < 32 && p.personality !== 'leal' && !p.loan) ? 1.5 : 0),
     create(c, rng) {
-      const p = rng.pick(squad(c).filter((x) => x.morale < 32 && x.personality !== 'leal'));
+      const p = rng.pick(squad(c).filter((x) => x.morale < 32 && x.personality !== 'leal' && !x.loan));
       return {
         kicker: 'Vestuario · Conflicto', playerId: p.id,
         ...vary(c, 'quiere_salir', [

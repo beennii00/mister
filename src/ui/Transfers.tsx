@@ -8,6 +8,7 @@ import type { Act } from '../App';
 import { PlayerSheet, potText } from './Squad';
 import { Negotiation, SaleNegotiation } from './Negotiation';
 import { Nat, Ovr, Tag } from './kit';
+import { DEAL_LABEL } from '../game/market';
 import { PlayerFace, identityFor } from './art';
 
 type Tab = 'mercado' | 'ofertas' | 'vender' | 'movimientos';
@@ -46,9 +47,11 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
         <>
           <div className="chips-row">
             {(['ALL', 'POR', 'DFC', 'LAT', 'MCD', 'MC', 'MCO', 'EXT', 'DC'] as const).map((p) => (
-              <button key={p} className={`chip ${filter === p ? 'on' : ''}`} onClick={() => setFilter(p)}>{p === 'ALL' ? 'Todos' : p}</button>
+              <button key={p} className={`chip ${filter === p ? 'on' : ''}`} onClick={() => setFilter(p)} aria-label={p === 'ALL' ? 'Todos los puestos' : `${POSITION_LABEL[p]}: ${career.market.filter((m) => m.pos === p).length} disponibles`}>
+                {p === 'ALL' ? 'Todos' : p}{p !== 'ALL' && <small className="chip-n">{career.market.filter((m) => m.pos === p).length}</small>}
+              </button>
             ))}
-            <span className="muted small chips-note">Se renueva cada 6 jornadas</span>
+            <span className="muted small chips-note">Cada jornada entran y salen jugadores</span>
           </div>
           <div className="market-grid">
             {market.length === 0 && <div className="empty">No hay jugadores para ese puesto ahora mismo.</div>}
@@ -58,6 +61,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
               const afford = career.balance >= floor;
               const delta = m.ovr - ref;
               const seller = identityFor(m.fromClub, career.clubs);
+              const left = m.until !== undefined ? m.until - (career.season * 100 + career.md) : undefined;
               return (
                 <article key={m.id} className={`mcard ${afford ? '' : 'poor'}`}>
                   <header onClick={() => setView(m.id)} className="click">
@@ -70,13 +74,17 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                     <Ovr value={m.ovr} />
                   </header>
                   <div className="mcard-tags">
+                    {m.deal === 'libre' && <Tag tone="pos">Libre</Tag>}
+                    {m.deal === 'cesion' && <Tag tone="neu">Cedido · 1 temporada</Tag>}
                     {m.star && <Tag tone="gold">Estrella</Tag>}
                     {m.hardened && <Tag tone="neg">Sin rebajas</Tag>}
                     {m.age <= 20 && m.pot - m.ovr >= 10 && <Tag tone="pos">Promesa</Tag>}
-                    {m.price < playerValue(m) && <Tag tone="gold">Ganga</Tag>}
+                    {(m.deal ?? 'traspaso') === 'traspaso' && m.price < playerValue(m) && <Tag tone="gold">Ganga</Tag>}
+                    {m.age >= 31 && <Tag tone="neu">Veterano</Tag>}
                     {delta >= 3 && <Tag tone="pos">Mejora el once</Tag>}
+                    {left !== undefined && left <= 2 && <Tag tone="neg">{left <= 1 ? 'Última jornada' : 'Se va en 2 jornadas'}</Tag>}
                   </div>
-                  <p className="mcard-price" title="Traspaso · salario que pide"><b>{fmtMoney(m.price)}</b> · {fmtMoney(m.wageDemand)}/año</p>
+                  <p className="mcard-price" title={`${DEAL_LABEL[m.deal ?? 'traspaso']} · salario que pide`}><span className="mcard-deal">{m.deal === 'libre' ? 'Prima' : m.deal === 'cesion' ? 'Canon' : 'Traspaso'}</span> <b>{fmtMoney(m.price)}</b> · {fmtMoney(m.wageDemand)}/año</p>
                   <button className="btn btn-primary btn-block" disabled={!afford} onClick={() => setDeal(m.id)}>{afford ? 'Negociar' : 'Sin fondos'}</button>
                 </article>
               );
@@ -136,7 +144,7 @@ export function Transfers({ career, act }: { career: Career; act: Act }) {
                     <td className="num">{p.age}</td>
                     <td className="num"><Ovr value={p.ovr} size="sm" /></td>
                     <td className="num hide-sm muted">{fmtMoney(playerValue(p))}</td>
-                    <td className="num">{fmtMoney(quickSalePrice(p))}</td>
+                    <td className="num">{fmtMoney(quickSalePrice(p, career.season))}</td>
                     <td className="num">
                       {confirm === p.id
                         ? <button className="btn btn-danger btn-sm" onClick={() => run((c) => quickSell(c, p.id))}>Confirmar</button>

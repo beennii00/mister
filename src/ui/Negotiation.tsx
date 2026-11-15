@@ -42,6 +42,7 @@ export function Negotiation({ career, playerId, act, onClose }: { career: Career
   const chance = haggleChance(m);
   const haggled = roundMoney(m.price * (1 - HAGGLE_DISCOUNT));
   const years = signingYears(m.age);
+  const deal = m.deal ?? 'traspaso';
   const full = me.squad.length >= MAX_SQUAD;
   const busy = phase.step === 'deliberando';
   const line = (k: keyof typeof LINES) => {
@@ -72,7 +73,7 @@ export function Negotiation({ career, playerId, act, onClose }: { career: Career
         <header className="nego-head">
           <span className="clip-stamp">Despacho · Fichaje</span>
           <h2 id="nego-title" className="clip-title">Mesa de negociación</h2>
-          <p className="small">Con el {m.fromClub} por {m.name}</p>
+          <p className="small">{deal === 'libre' ? `Con el agente de ${m.name}, que llega sin equipo` : deal === 'cesion' ? `Con el ${m.fromClub}, que cede a ${m.name} una temporada` : `Con el ${m.fromClub} por ${m.name}`}</p>
         </header>
 
         <div className="nego-table">
@@ -80,7 +81,7 @@ export function Negotiation({ career, playerId, act, onClose }: { career: Career
             <div className="nego-art"><Portrait seed={`${me.id}:presidente`} role="presidente" kit={kitOf(me)} size={96} label={`Presidente del ${me.name}`} /></div>
             <figcaption><b>Tu presidente</b><span>Caja: {fmtMoney(career.balance)}</span></figcaption>
           </figure>
-          <div className="nego-card"><Cromo p={m} club={seller} role="En venta" /></div>
+          <div className="nego-card"><Cromo p={m} club={seller} role={deal === 'libre' ? 'Libre' : deal === 'cesion' ? 'Cedible' : 'En venta'} /></div>
           <figure className="nego-side">
             <div className="nego-art"><Portrait seed={`${m.id}:agente`} role="agente" kit={kitOf(seller)} size={96} label={`Agente de ${m.name}`} /></div>
             <figcaption><b>Su agente</b><span>{m.fromClub}</span></figcaption>
@@ -89,9 +90,9 @@ export function Negotiation({ career, playerId, act, onClose }: { career: Career
         </div>
 
         <dl className="nego-terms">
-          <div><dt>Traspaso</dt><dd>{fmtMoney(m.price)}{m.hardened && <small> (+{Math.round((HAGGLE_PENALTY - 1) * 100)}% tras el regateo)</small>}</dd></div>
+          <div><dt>{deal === 'libre' ? 'Prima de fichaje' : deal === 'cesion' ? 'Canon de cesión' : 'Traspaso'}</dt><dd>{fmtMoney(m.price)}{m.hardened && <small> (+{Math.round((HAGGLE_PENALTY - 1) * 100)}% tras el regateo)</small>}</dd></div>
           <div><dt>Salario pedido</dt><dd>{fmtMoney(m.wageDemand)}/año</dd></div>
-          <div><dt>Contrato</dt><dd>{years} temporadas</dd></div>
+          <div><dt>Contrato</dt><dd>{deal === 'cesion' ? 'Hasta final de temporada (luego vuelve a su club)' : `${years} temporadas`}</dd></div>
           <div><dt>Masa salarial</dt><dd>{live ? <>{fmtMoney(wageBill(career))} → {fmtMoney(wageBill(career) + m.wageDemand)}</> : <>{fmtMoney(wageBill(career))} (ya incluido)</>}</dd></div>
         </dl>
 

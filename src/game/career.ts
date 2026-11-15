@@ -11,6 +11,7 @@ import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, markSeasonStart, money, moraleAll, moraleFloor, wageBill } from './common';
 import { breakoutText, financeText, leaderText, matchReport, moodFrom, type MatchFacts } from './narrative';
 import { generateMarket, maybeIncomingOffer } from './transfers';
+import { refreshMarket } from './market';
 import { maybeTriggerEvent } from './events';
 import { runFollowUps } from './events-more';
 import { checkChallenges, newChallenges } from './progression';
@@ -356,6 +357,7 @@ function completeCupTie(c: Career, r: MatchResult, rng: Rng): MatchdayOutcome {
   const item = addNews(c, 'cronica', { title, body }, won ? 'pos' : 'neg');
   c.lastMatchId = item.id;
 
+  refreshMarket(c, rng); // tras la copa también se reponen los puestos que se quedaron cortos
   ensureLineup(c);
   c.seed = rng.state;
   return { career: c, result: r };
@@ -546,7 +548,8 @@ function postMatchUser(c: Career, r: MatchResult, strength: Map<string, number>,
   c.offers = c.offers.filter((o) => o.expiresMd > c.md);
   c.md++;
   progressFacilities(c);
-  if (c.md % 6 === 0) c.market = generateMarket(c, rng);
+  // El mercado se mueve cada jornada: se van los que fichan otros y se reponen los puestos que se quedan cortos
+  refreshMarket(c, rng);
   if (c.md === Math.floor(total / 2) + 1) aiTransferWindow(c, rng, 'invierno', leaguePositions(c));
 
   if (c.md > total) {

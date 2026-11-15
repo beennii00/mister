@@ -6,12 +6,13 @@ import { fmtMoney } from '../game/common';
 import { Crest, Icon, PressSeal, seasonLabel, type AiState } from './kit';
 import { SettingsModal } from './Settings';
 
-export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
+export type Screen = 'inicio' | 'plantilla' | 'tacticas' | 'jugada' | 'club' | 'fichajes' | 'liga' | 'noticias' | 'logros';
 
 const NAV: { id: Screen; label: string; icon: string }[] = [
   { id: 'inicio', label: 'Inicio', icon: 'home' },
   { id: 'plantilla', label: 'Plantilla', icon: 'squad' },
   { id: 'tacticas', label: 'Tácticas', icon: 'tactics' },
+  { id: 'jugada', label: 'Jugada', icon: 'bolt' },
   { id: 'club', label: 'Club', icon: 'shield' },
   { id: 'fichajes', label: 'Fichajes', icon: 'transfers' },
   { id: 'liga', label: 'Liga', icon: 'table' },
@@ -20,7 +21,7 @@ const NAV: { id: Screen; label: string; icon: string }[] = [
 ];
 
 const TITLES: Record<Screen, string> = {
-  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', club: 'El club', fichajes: 'Mercado de fichajes',
+  inicio: 'Despacho del míster', plantilla: 'Plantilla', tacticas: 'Pizarra táctica', jugada: 'La última jugada', club: 'El club', fichajes: 'Mercado de fichajes',
   liga: 'Competiciones', noticias: 'Sala de prensa', logros: 'Logros y legado',
 };
 
@@ -115,9 +116,10 @@ export function Shell({ career, screen, go, onPlay, onQuickSim, onAbandon, ai, c
           </button>
         ))}
       </nav>
-      <button className={`fab-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} aria-label={pending ? 'Resolver decisión pendiente' : 'Jugar jornada'}>
+      {/* En la pizarra de jugadas el botón flotante taparía los controles (y jugar la jornada a mitad de una partida sería un error) */}
+      {screen !== 'jugada' && <button className={`fab-play ${pending ? 'btn-pending' : ''}`} onClick={onPlay} aria-label={pending ? 'Resolver decisión pendiente' : 'Jugar jornada'}>
         {pending ? <Icon name="alert" size={22} /> : <Icon name="play" size={20} />}
-      </button>
+      </button>}
       {settings && <SettingsModal onClose={() => setSettings(false)} />}
     </div>
   );
