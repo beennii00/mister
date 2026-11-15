@@ -196,7 +196,7 @@ export function Jugada({ career, meta, setMeta, update, notify }: {
           <div className="jg-total"><span>Puntos</span><b>{fmt(partido.score)}</b></div>
           {j.mod && <span className="jg-mod" title={MOD_LABEL[j.mod].desc}>{MOD_LABEL[j.mod].name}</span>}
         </div>
-        <div className={`jg-clock ${timePct < 30 ? 'is-low' : ''}`} aria-hidden="true"><i style={{ width: `${timePct}%` }} /></div>
+        <div className={`jg-clock ${timePct < 30 ? 'is-low' : ''}`} aria-hidden="true"><i style={{ transform: `scaleX(${timePct / 100})` }} /></div>
 
         <div className={`jg-field ${j.goalRow >= 0 ? 'no-goal' : ''}`}>
           {j.goalRow < 0 && <div className="jg-goal" aria-hidden={!canShoot(j)}>
