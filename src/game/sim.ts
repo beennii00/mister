@@ -1,6 +1,6 @@
 // Motor de simulación minuto a minuto. Independiente de la UI y reanudable:
 // el estado del partido (LiveMatch) es JSON puro, así que se puede guardar en el descanso.
-import type { Approach, Club, Formation, HalftimeChange, LiveMatch, MatchEvent, MatchResult, Player, PlayerRating, Position, SideState } from './types';
+import type { Approach, Club, Formation, HalftimeChange, KeyMoment, LiveMatch, MatchEvent, MatchResult, Player, PlayerRating, Position, SideState } from './types';
 import { APPROACHES, FORMATIONS, MATCHUP, MATCHUP_XG, effRating, slotWeights, teamIndex, type TeamIndex } from './team';
 import { clamp, type Rng } from './rng';
 
@@ -82,8 +82,19 @@ export function startMatch(home: Sheet, away: Sheet, rng: Rng, meta: LiveMatch['
   return live;
 }
 
-/** Simula desde el minuto actual hasta `upTo` (incluido). */
-export function playMinutes(live: LiveMatch, clubs: MatchClubs, rng: Rng, upTo: number) {
+/**
+ * Partido jugado en la pizarra: cuántas ocasiones clave se paran (tuyas y del rival), con qué calidad mínima y cada
+ * cuántos minutos como mucho. La probabilidad de gol de una jugada resuelta en la pizarra sale de la que habría tenido
+ * simulada: `conv × mult + add`, acotada. Calibrado con scripts/pizarra-balance.ts.
+ */
+export const PIZARRA = { attack: 2, defend: 1, attackXg: 0.1, defendXg: 0.14, gap: 8, mult: 1.35, add: 0.05, min: 0.15, max: 0.75 };
+export const momentGoalChance = (m: Pick<KeyMoment, 'conv'>) => clamp(m.conv * PIZARRA.mult + PIZARRA.add, PIZARRA.min, PIZARRA.max);
+
+/**
+ * Simula desde el minuto actual hasta `upTo` (incluido). Devuelve true si se ha parado antes en una ocasión clave
+ * (solo en los partidos jugados en la pizarra): el minuto de la ocasión queda completo y `live.pizarra.moment` la describe.
+ */
+export function playMinutes(live: LiveMatch, clubs: MatchClubs, rng: Rng, upTo: number): boolean {
   const rates = { home: chanceRate(live, clubs, 'home'), away: chanceRate(live, clubs, 'away') };
   const fades = { home: fade(live.home, clubs.home), away: fade(live.away, clubs.away) };
   // El físico no cambia durante una parte: se precalcula (antes se recorría la plantilla cada minuto).
@@ -113,6 +124,17 @@ export function playMinutes(live: LiveMatch, clubs: MatchClubs, rng: Rng, upTo: 
     const gkIdx = slotsOf(D).indexOf('POR');
     const gkEff = D.active[gkIdx] ? D.eff[gkIdx] : indexOf(D, clubs[other(side)]).gk - 25;
     const conv = xg * clamp(1 + (L.eff[si] - gkEff) * 0.015, 0.75, 1.3);
+    // Partido en la pizarra: las ocasiones clave no se simulan, se paran para que las resuelva el míster
+    const pz = live.pizarra;
+    if (pz && !pz.moment && !penalty && min - pz.last >= PIZARRA.gap) {
+      const mine = side === pz.side;
+      if ((mine && pz.attack > 0 && xg >= PIZARRA.attackXg) || (!mine && pz.defend > 0 && xg >= PIZARRA.defendXg)) {
+        if (mine) pz.attack--; else pz.defend--;
+        pz.last = min;
+        pz.moment = { min, side, kind: mine ? 'ataque' : 'defensa', shooterId: shooter.id, xg, conv };
+        return;
+      }
+    }
     L.shots++;
     L.xg += xg;
     if (rng.chance(conv)) {
@@ -196,6 +218,46 @@ export function playMinutes(live: LiveMatch, clubs: MatchClubs, rng: Rng, upTo: 
       injury(side, min);
     }
     live.minute = min;
+    if (live.pizarra?.moment) return true;
+  }
+  return false;
+}
+
+/**
+ * Resuelve la ocasión clave en curso con lo que pasó en la pizarra. En ataque, resolver la jugada lleva a un remate
+ * (gol con `momentGoalChance`) y fallarla deja la ocasión en nada. En defensa, superar la presión la evita y perder el
+ * balón regala al rival su remate. `scorerId`: quien acabó la jugada en la pizarra (si sigue en el campo, remata él).
+ */
+export function resolveMoment(live: LiveMatch, clubs: MatchClubs, rng: Rng, success: boolean, scorerId?: string) {
+  const m = live.pizarra?.moment;
+  if (!m) return;
+  live.pizarra!.moment = undefined;
+  const side = m.side, L = live[side], D = live[other(side)];
+  const shoots = m.kind === 'ataque' ? success : !success;
+  const userSide = m.kind === 'ataque' ? side : other(side);
+  if (!shoots) {
+    live.events.push({ min: m.min, type: 'ocasion', side: userSide, pizarra: m.kind });
+    return;
+  }
+  const i = scorerId ? L.lineup.indexOf(scorerId) : -1;
+  const shooter = findPlayer(clubs[side], m.kind === 'ataque' && i >= 0 && L.active[i] ? scorerId! : m.shooterId);
+  const t = (id: string) => (live.tally[id] ??= { goals: 0, assists: 0, saves: 0, yellow: 0, red: 0 });
+  L.shots++;
+  L.xg += m.xg;
+  L.onTarget++;
+  if (rng.chance(momentGoalChance(m))) {
+    L.goals++;
+    t(shooter.id).goals++;
+    const mates = L.lineup.map((id, k) => ({ id, k })).filter(({ id, k }) => L.active[k] && id !== shooter.id && slotsOf(L)[k] !== 'POR');
+    const a = mates.length && rng.chance(0.78) ? rng.weighted(mates, ({ k }) => Math.max(0.0001, slotWeights(slotsOf(L)[k])[1] + slotWeights(slotsOf(L)[k])[0])) : undefined;
+    const assist = a ? findPlayer(clubs[side], a.id) : undefined;
+    if (assist) t(assist.id).assists++;
+    live.events.push({ min: m.min, type: 'gol', side, playerId: shooter.id, player: shooter.name, assist: assist?.name, assistId: assist?.id, pizarra: m.kind });
+  } else {
+    D.saves++;
+    const gkId = D.lineup[slotsOf(D).indexOf('POR')];
+    if (gkId) t(gkId).saves++;
+    live.events.push({ min: m.min, type: 'parada', side: other(side), playerId: gkId, player: gkId ? findPlayer(clubs[other(side)], gkId).name : 'el portero', pizarra: m.kind });
   }
 }
 

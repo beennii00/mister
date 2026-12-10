@@ -6,7 +6,7 @@ import { gateMult, hasFacility, initFacilities, pickIdol, progressFacilities } f
 import { sack, sackLine } from './jobs';
 import { CUP_PRIZE, advanceCup, createCups, penalties } from './cups';
 import { APPROACHES, autoLineup, clubStrength } from './team';
-import { aiApproach, applyHalftime, autoHalftime, buildSheet, finishMatch, playMinutes, simulateMatch, startMatch, type MatchClubs, type Side } from './sim';
+import { PIZARRA, aiApproach, applyHalftime, autoHalftime, buildSheet, finishMatch, playMinutes, resolveMoment, simulateMatch, startMatch, type MatchClubs, type Side } from './sim';
 import { makeRng, clamp, type Rng } from './rng';
 import { addNews, board, ensureLineup, fans, finances, fmtMoney, incomeFactor, markSeasonStart, money, moraleAll, moraleFloor, wageBill } from './common';
 import { breakoutText, financeText, leaderText, matchReport, moodFrom, type MatchFacts } from './narrative';
@@ -171,13 +171,21 @@ export interface MatchdayOutcome { career: Career; result: MatchResult }
 export const matchClubs = (c: Career, live: LiveMatch): MatchClubs => ({ home: club(c, live.home.clubId), away: club(c, live.away.clubId) });
 export const userSide = (c: Career, live: LiveMatch): Side => (live.home.clubId === c.clubId ? 'home' : 'away');
 
-/** Primera parte del partido del usuario. El estado queda guardado en `pendingMatch` hasta el descanso. */
-export function kickoffMatchday(career: Career): { career: Career; live: LiveMatch } {
+/**
+ * Cómo se juega el partido del usuario: simulado entero, o «en la pizarra» (el motor se para en las ocasiones clave
+ * y el míster las resuelve con «La última jugada»).
+ */
+export type MatchMode = 'sim' | 'pizarra';
+/** Un tramo del partido: o se ha parado (descanso u ocasión clave, en `career.pendingMatch`) o ha terminado (`result`). */
+export interface MatchStep { career: Career; result?: MatchResult }
+
+/** Primera parte del partido del usuario. El estado queda guardado en `pendingMatch` hasta el descanso (o la primera ocasión clave). */
+export function kickoffMatchday(career: Career, mode: MatchMode = 'sim'): { career: Career; live: LiveMatch } {
   const c = structuredClone(career);
-  return { career: c, live: kickoffInPlace(c) };
+  return { career: c, live: kickoffInPlace(c, mode) };
 }
 
-function kickoffInPlace(c: Career): LiveMatch {
+function kickoffInPlace(c: Career, mode: MatchMode = 'sim'): LiveMatch {
   if (c.phase !== 'season') throw new Error('La temporada no está en curso.');
   if (c.events.length) throw new Error('Hay decisiones pendientes.');
   if (c.pendingMatch) throw new Error('Ya hay un partido en curso.');
@@ -191,30 +199,65 @@ function kickoffInPlace(c: Career): LiveMatch {
     return buildSheet(cl, autoLineup(cl.squad, cl.formation), cl.formation, aiApproach(cl, clubStrength(cl.squad, cl.formation), clubStrength(opp.squad, opp.formation), isHome, rng), c.mods.oppBoost);
   };
   const live = startMatch(sheet(H, A, true), sheet(A, H, false), rng, { season: c.season, md: c.md, fixtureId: f.id, ...(f.comp ? { comp: f.comp } : {}), ...(f.neutral ? { neutral: true } : {}) });
-  const clubs = { home: H, away: A };
-  playMinutes(live, clubs, rng, 45);
-  // El rival decide su descanso antes que tú: verás sus cambios al elegir los tuyos.
-  const ai: Side = f.home === c.clubId ? 'away' : 'home';
-  applyHalftime(live, clubs, ai, autoHalftime(live, clubs, ai));
-  c.pendingMatch = { live, rngState: rng.state };
+  if (mode === 'pizarra') live.pizarra = { side: f.home === c.clubId ? 'home' : 'away', attack: PIZARRA.attack, defend: PIZARRA.defend, last: -99 };
+  advanceInPlace(c, live, rng, 1, 0);
   return live;
 }
 
-/** Descanso + segunda parte + resto de la jornada. */
-export function resumeMatchday(career: Career, change: HalftimeChange): MatchdayOutcome {
-  if (!career.pendingMatch) throw new Error('No hay ningún partido en el descanso.');
-  return resumeInPlace(structuredClone(career), change);
-}
-
-function resumeInPlace(c: Career, change: HalftimeChange): MatchdayOutcome {
-  const { live, rngState } = c.pendingMatch!;
-  const rng = makeRng(rngState);
+/**
+ * Sigue el partido hasta la próxima parada. En la primera parte, hasta el descanso (donde el rival decide sus cambios
+ * antes que tú); en la segunda, hasta el final. Una ocasión clave lo para antes.
+ */
+function advanceInPlace(c: Career, live: LiveMatch, rng: Rng, half: 1 | 2, from: number): MatchStep {
   const clubs = matchClubs(c, live);
-  applyHalftime(live, clubs, userSide(c, live), change);
-  playMinutes(live, clubs, rng, live.end);
+  const stopped = playMinutes(live, clubs, rng, half === 1 ? 45 : live.end);
+  if (stopped) {
+    c.pendingMatch = { live, rngState: rng.state, stage: 'moment', half, from };
+    return { career: c };
+  }
+  if (half === 1) {
+    const ai: Side = live.home.clubId === c.clubId ? 'away' : 'home';
+    applyHalftime(live, clubs, ai, autoHalftime(live, clubs, ai));
+    c.pendingMatch = { live, rngState: rng.state, stage: 'halftime', half: 1, from };
+    return { career: c };
+  }
   const userRes = finishMatch(live, clubs, rng);
   delete c.pendingMatch;
   return completeMatchday(c, userRes, rng);
+}
+
+/** Resuelve la ocasión clave en curso con lo que pasó en la pizarra y sigue hasta la próxima parada. */
+export function resolveMatchMoment(career: Career, success: boolean, scorerId?: string): MatchStep {
+  const pm = career.pendingMatch;
+  if (!pm?.live.pizarra?.moment) throw new Error('No hay ninguna ocasión pendiente.');
+  const c = structuredClone(career);
+  const { live, rngState, half = 1 } = c.pendingMatch!;
+  const rng = makeRng(rngState);
+  const from = live.minute;
+  resolveMoment(live, matchClubs(c, live), rng, success, scorerId);
+  return advanceInPlace(c, live, rng, half, from);
+}
+
+/** Descanso + segunda parte (hasta el final o la próxima ocasión clave). */
+export function resumeMatch(career: Career, change: HalftimeChange): MatchStep {
+  const pm = career.pendingMatch;
+  if (!pm) throw new Error('No hay ningún partido en el descanso.');
+  if (pm.stage === 'moment') throw new Error('Antes hay una ocasión que resolver.');
+  return resumeInPlace(structuredClone(career), change);
+}
+
+/** Descanso + segunda parte + resto de la jornada (partido simulado: siempre termina). */
+export function resumeMatchday(career: Career, change: HalftimeChange): MatchdayOutcome {
+  const step = resumeMatch(career, change);
+  if (!step.result) throw new Error('El partido se ha parado en una ocasión clave: usa resumeMatch.');
+  return step as MatchdayOutcome;
+}
+
+function resumeInPlace(c: Career, change: HalftimeChange): MatchStep {
+  const { live, rngState } = c.pendingMatch!;
+  const rng = makeRng(rngState);
+  applyHalftime(live, matchClubs(c, live), userSide(c, live), change);
+  return advanceInPlace(c, live, rng, 2, 45);
 }
 
 /** Jornada completa sin pausa (simulación rápida, tests): el descanso se decide automáticamente. */
@@ -222,7 +265,7 @@ export function playMatchday(career: Career, halftime: 'auto' | HalftimeChange =
   const c = structuredClone(career); // una sola copia para toda la jornada
   const live = kickoffInPlace(c);
   const change = halftime === 'auto' ? autoHalftime(live, matchClubs(c, live), userSide(c, live)) : halftime;
-  return resumeInPlace(c, change);
+  return resumeInPlace(c, change) as MatchdayOutcome; // simulado: sin ocasiones clave, siempre termina
 }
 
 export interface QuickSim { career: Career; results: MatchResult[]; stop: 'decision' | 'offer' | 'season_end' | 'fired' | 'limit' }

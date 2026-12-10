@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Career, HalftimeChange, MatchResult, Meta } from './game/types';
-import { createCareer, kickoffMatchday, resumeMatchday, simulateUntilDecision, type NewCareerOptions, type QuickSim } from './game/career';
+import { createCareer, kickoffMatchday, resolveMatchMoment, resumeMatch, simulateUntilDecision, type MatchMode, type NewCareerOptions, type QuickSim } from './game/career';
 import { acceptJob, startNextSeason } from './game/season';
 import { retire } from './game/jobs';
 import { positionLabel, userClub } from './game/league';
@@ -49,6 +49,7 @@ export default function App() {
   const [matchOpen, setMatchOpen] = useState(() => boot.status === 'ok' && !!boot.career.pendingMatch);
   const [quick, setQuick] = useState<QuickSim | null>(null);
   const [live, setLive] = useState<MatchResult | null>(null);
+  const [liveFrom, setLiveFrom] = useState(45);   // minuto desde el que se retransmite el último tramo
   const [eventHidden, setEventHidden] = useState(false);
   const [outcome, setOutcome] = useState<{ label: string; text: string } | null>(null);
   const [confirmNew, setConfirmNew] = useState(false);
@@ -205,11 +206,11 @@ export default function App() {
   };
 
   // Primera parte: el partido queda guardado en el descanso (recargar no permite repetirlo).
-  const play = () => {
+  const play = (mode: MatchMode = 'sim') => {
     const cur = careerRef.current;
     if (!cur) return;
     try {
-      commit(kickoffMatchday(cur).career);
+      commit(kickoffMatchday(cur, mode).career);
       setLive(null);
     } catch (e) {
       notify((e as Error).message, 'neg');
@@ -220,9 +221,23 @@ export default function App() {
     const cur = careerRef.current;
     if (!cur?.pendingMatch) return;
     try {
-      const out = resumeMatchday(cur, change);
+      const out = resumeMatch(cur, change);
       commit(out.career);
-      setLive(out.result);
+      if (out.result) { setLiveFrom(45); setLive(out.result); }
+    } catch (e) {
+      notify((e as Error).message, 'neg');
+    }
+  };
+
+  // Ocasión clave de la pizarra: se resuelve y el partido sigue hasta la próxima parada (otra ocasión, el descanso o el final)
+  const moment = (success: boolean, scorerId?: string) => {
+    const cur = careerRef.current;
+    if (!cur?.pendingMatch) return;
+    try {
+      const from = cur.pendingMatch.live.minute;
+      const out = resolveMatchMoment(cur, success, scorerId);
+      commit(out.career);
+      if (out.result) { setLiveFrom(from); setLive(out.result); }
     } catch (e) {
       notify((e as Error).message, 'neg');
     }
@@ -288,8 +303,10 @@ export default function App() {
         <Matchday
           career={career}
           result={live}
+          from={liveFrom}
           onKickoff={play}
           onResume={resume}
+          onMoment={moment}
           onClose={() => { if (!careerRef.current?.pendingMatch) { setMatchOpen(false); setLive(null); } }}
           onTactics={() => { setMatchOpen(false); setScreen('tacticas'); }}
         />

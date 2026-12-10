@@ -1415,9 +1415,9 @@ tr.in-xi .pl-name b { color: var(--text); }
 .jg-best { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px dashed var(--line-2); padding-top: 8px; }
 .jg-best span { font-size: 12.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
 .jg-best b { font-family: var(--f-num); font-weight: 500; font-size: 22px; }
-.jg-howto ul { list-style: none; margin: 10px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 22px; }
-.jg-howto li { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: start; font-size: 14px; line-height: 1.45; color: var(--text-2); }
-.jg-howto li b { color: var(--text); }
+.jg-howto-list { list-style: none; margin: 10px 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 22px; }
+.jg-howto-list li { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: start; font-size: 14px; line-height: 1.45; color: var(--text-2); }
+.jg-howto-list li b { color: var(--text); }
 .jg-legend { width: 44px; height: 24px; background: #1c2924; border-radius: 3px; }
 .jg-relax { display: inline-flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--text-2); }
 .jg-relax input { accent-color: var(--chrome); width: 16px; height: 16px; }
@@ -1569,6 +1569,8 @@ tr.in-xi .pl-name b { color: var(--text); }
   .jg-actions { gap: 6px; }
   .jg-buttons { width: 100%; }
   .jg-buttons .btn { flex: 1; }
+}
+
 /* ——— Vestuario: conversaciones con cada jugador ——— */
 .vest { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 16px; align-items: start; }
 .vest-list { padding: 0; }
@@ -1617,4 +1619,17 @@ tr.in-xi .pl-name b { color: var(--text); }
   .vest-back { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; }
   .chat-log { max-height: none; }
   .chat-msg { max-width: 92%; }
+}
+
+/* ——— Partido: simular o jugar las ocasiones en la pizarra ——— */
+.md-modes { flex-direction: column; align-items: center; gap: 8px; }
+.md-mode-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+.md-mode-note { max-width: 560px; text-align: center; color: var(--text-2); line-height: 1.45; }
+.md-clock { font-size: 12.5px; }
+.feed-pz { margin-left: 6px; padding: 0 5px; font-style: normal; font-family: var(--f-ui); font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--chrome); border: 1px dashed currentColor; vertical-align: 1px; }
+.mm { display: flex; justify-content: center; padding: 6px 0 10px; }
+.mm .jg-board { max-width: max(300px, min(520px, calc((100dvh - 420px) * 7 / 9 + 48px))); }
+@media (max-width: 640px) {
+  .md-mode-btns { width: 100%; }
+  .md-mode-btns .btn { flex: 1 1 100%; }
 }

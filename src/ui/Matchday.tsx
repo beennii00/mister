@@ -4,15 +4,16 @@ import { DIVISION_NAME } from '../game/data';
 import { club as clubOf, fixtureLabel, nextFixture, positionLabel, positionOf, table, userClub, userDivision } from '../game/league';
 import { APPROACHES, FIT_ORDER, FORMATIONS, MATCHUP, autoLineup, effRating, lineupPlayers, positionFit } from '../game/team';
 import { benchFor } from '../game/sim';
-import { matchFatigue, userSide } from '../game/career';
+import { matchFatigue, userSide, type MatchMode } from '../game/career';
+import { MatchMoment } from './MatchMoment';
 import { stadiumLevel } from '../game/club';
 import { Compare, idxFor } from './Dashboard';
 import { RivalBrief, dangerMan, formOf, matchupHint } from './Rival';
 import { AiBadge, Crest, FitTag, FormChips, Icon, Ovr, Rating, fmtMin } from './kit';
-import { loadPrefs, reducedMotion } from './prefs';
+import { loadPrefs, reducedMotion, savePrefs } from './prefs';
 import { Pitch, PlayerFace, Shirt, Stadium, ballAt, ballFlow, eventSpot, hashSeed, possessionAt, teamTargets, type Side, type Spot } from './art';
 
-const EV_ICON: Record<string, string> = { gol: 'ball', amarilla: 'card', roja: 'card', lesion: 'cross', parada: 'glove', palo: 'post', descanso: 'whistle', final: 'whistle' };
+const EV_ICON: Record<string, string> = { gol: 'ball', amarilla: 'card', roja: 'card', lesion: 'cross', parada: 'glove', palo: 'post', descanso: 'whistle', final: 'whistle', ocasion: 'tactics' };
 
 function commentary(e: MatchEvent, team: string): string {
   switch (e.type) {
@@ -22,6 +23,7 @@ function commentary(e: MatchEvent, team: string): string {
     case 'lesion': return `${e.player} se retira lesionado. Mala noticia para ${team}.`;
     case 'parada': return `¡Paradón de ${e.player}! ${team} sostiene el marcador.`;
     case 'palo': return `¡Al palo! ${e.player} rozó el gol para ${team}.`;
+    case 'ocasion': return e.pizarra === 'defensa' ? `${team} sale jugando de la presión: se acabó el peligro.` : `Se escapa la ocasión de ${team}.`;
     case 'descanso': return 'Descanso. Los equipos se marchan a los vestuarios.';
     default: return 'Final del partido.';
   }
@@ -37,17 +39,21 @@ function matchLabel(career: Career, r: Pick<MatchResult, 'fixtureId' | 'md' | 'c
 
 const clubVars = (c: Pick<ClubIdentity, 'colors'>) => ({ ['--ca' as string]: c.colors[0], ['--cb' as string]: c.colors[1] }) as CSSProperties;
 
-export function Matchday({ career, result, onKickoff, onResume, onClose, onTactics }: {
-  career: Career; result: MatchResult | null; onKickoff: () => void; onResume: (c: HalftimeChange) => void; onClose: () => void; onTactics: () => void;
+export function Matchday({ career, result, from = 45, onKickoff, onResume, onMoment, onClose, onTactics }: {
+  career: Career; result: MatchResult | null; from?: number; onKickoff: (mode: MatchMode) => void; onResume: (c: HalftimeChange) => void;
+  onMoment: (success: boolean, scorerId?: string) => void; onClose: () => void; onTactics: () => void;
 }) {
   const pending = career.pendingMatch;
   let body: ReactNode;
   if (result) {
-    body = <Live key="h2" career={career} r={result} from={45} end={result.events[result.events.length - 1].min} onClose={onClose} />;
+    body = <Live key={`fin-${from}`} career={career} r={result} from={from} end={result.events[result.events.length - 1].min} onClose={onClose} />;
   } else if (pending) {
+    // La retransmisión sigue desde la última parada hasta la siguiente: el descanso o una ocasión clave de la pizarra
     const live = pending.live;
-    const firstHalf = { events: live.events, home: live.home.clubId, away: live.away.clubId, md: live.meta.md, fixtureId: live.meta.fixtureId, comp: live.meta.comp } as MatchResult;
-    body = <Live key="h1" career={career} r={firstHalf} from={0} end={live.end} pauseAt={45} halftime={<Halftime career={career} live={live} onResume={onResume} />} onClose={onClose} />;
+    const moment = pending.stage === 'moment';
+    const sofar = { events: live.events, home: live.home.clubId, away: live.away.clubId, md: live.meta.md, fixtureId: live.meta.fixtureId, comp: live.meta.comp } as MatchResult;
+    body = <Live key={`tramo-${pending.from ?? 0}-${live.minute}`} career={career} r={sofar} from={pending.from ?? 0} end={live.end} pauseAt={live.minute} atMoment={moment}
+      halftime={moment ? <MatchMoment career={career} onDone={onMoment} /> : <Halftime career={career} live={live} onResume={onResume} />} onClose={onClose} />;
   } else {
     body = <Preview career={career} onKickoff={onKickoff} onClose={onClose} onTactics={onTactics} />;
   }
@@ -59,7 +65,9 @@ export function Matchday({ career, result, onKickoff, onResume, onClose, onTacti
   );
 }
 
-function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; onKickoff: () => void; onClose: () => void; onTactics: () => void }) {
+function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; onKickoff: (mode: MatchMode) => void; onClose: () => void; onTactics: () => void }) {
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const go = (mode: MatchMode) => { const next = { ...prefs, match: mode }; savePrefs(next); onKickoff(mode); };
   const fx = nextFixture(career);
   if (!fx) return null;
   const me = userClub(career);
@@ -116,8 +124,13 @@ function Preview({ career, onKickoff, onClose, onTactics }: { career: Career; on
           {(tired.length > 0 || missing.length > 0) && <p className="md-note">{missing.length ? 'Hay bajas en tu once: se sustituirán automáticamente. ' : ''}{tired.length ? `${tired.length} titulares llegan cansados: rendirán menos.` : ''}</p>}
         </section>
       </div>
-      <div className="md-cta">
-        <button className="btn btn-play btn-xl" onClick={onKickoff}><Icon name="play" size={16} /> ¡Al campo!</button>
+      <div className="md-cta md-modes">
+        <div className="md-mode-btns">
+          <button className={`btn btn-xl ${prefs.match === 'pizarra' ? 'btn-ghost' : 'btn-play'}`} onClick={() => go('sim')}><Icon name="play" size={16} /> Simular el partido</button>
+          <button className={`btn btn-xl ${prefs.match === 'pizarra' ? 'btn-play' : 'btn-ghost'}`} onClick={() => go('pizarra')}><Icon name="bolt" size={16} /> Jugar las ocasiones</button>
+        </div>
+        <p className="small md-mode-note">Con «Jugar las ocasiones», el partido se para en sus ocasiones clave (hasta tres) y las resuelves tú en la pizarra. Resolverlas sube la probabilidad de gol; perder el balón en una salida de presión le regala un remate al rival.</p>
+        <label className="jg-relax md-clock"><input type="checkbox" checked={prefs.boardClock === 'libre'} onChange={(e) => { const next = { ...prefs, boardClock: e.target.checked ? 'libre' as const : 'reloj' as const }; setPrefs(next); savePrefs(next); }} /> Pizarra sin reloj</label>
       </div>
     </div>
   );
@@ -474,8 +487,8 @@ function Broadcast({ r, minute, hold, men, H, A, zone }: { r: MatchResult; minut
   );
 }
 
-function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
-  career: Career; r: MatchResult; from: number; end: number; pauseAt?: number; halftime?: ReactNode; onClose: () => void;
+function Live({ career, r, from, end, pauseAt, atMoment, halftime, onClose }: {
+  career: Career; r: MatchResult; from: number; end: number; pauseAt?: number; atMoment?: boolean; halftime?: ReactNode; onClose: () => void;
 }) {
   const stopAt = pauseAt ?? end;
   const [minute, setMinute] = useState(from);
@@ -504,7 +517,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
   const moment = flash ? undefined : [...shown].reverse().find((e) => (e.type === 'roja' || e.type === 'lesion') && minute - e.min < 3);
   // Minutos finales con el marcador ajustado: la retransmisión lo subraya
   const late = !done && !paused && minute >= 85 && Math.abs(hg - ag) <= 1;
-  const clock = done ? 'Final' : paused || minute === 45 ? 'Descanso' : fmtMin(Math.max(1, minute));
+  const clock = done ? 'Final' : paused && atMoment ? fmtMin(minute) : paused || (minute === 45 && !atMoment) ? 'Descanso' : fmtMin(Math.max(1, minute));
 
   // Retransmisión: el tercio del balón (para el resaltado y el lector de pantalla) y los que siguen en el campo
   const ball = ballAt(r.events, minute, `${r.home}:${r.away}:${r.md}`);
@@ -520,7 +533,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
         {minute < stopAt && (
           <div className="speed" role="group" aria-label="Velocidad">
             {[1, 3, 8].map((s) => <button key={s} className={speed === s ? 'on' : ''} aria-pressed={speed === s} onClick={() => setSpeed(s)}>x{s}</button>)}
-            <button onClick={() => setMinute(stopAt)}>{pauseAt !== undefined ? 'Al descanso' : 'Final'}</button>
+            <button onClick={() => setMinute(stopAt)}>{pauseAt === undefined ? 'Final' : atMoment ? 'A la ocasión' : 'Al descanso'}</button>
           </div>
         )}
       </div>
@@ -558,7 +571,7 @@ function Live({ career, r, from, end, pauseAt, halftime, onClose }: {
               <li key={`${e.min}-${e.type}-${i}`} className={`feed-${e.type} ${e.side ?? ''}`}>
                 <span className="feed-min">{fmtMin(e.min)}</span>
                 <Icon name={EV_ICON[e.type]} size={15} className={`ev-ico ev-${e.type}`} />
-                <span>{commentary(e, e.side === 'home' ? H.name : e.side === 'away' ? A.name : '')}</span>
+                <span>{commentary(e, e.side === 'home' ? H.name : e.side === 'away' ? A.name : '')}{e.pizarra && <em className="feed-pz">Pizarra</em>}</span>
               </li>
             ))}
             {shown.length === 0 && <li className="muted feed-empty">Rueda el balón en {H.stadium}…</li>}

@@ -5,7 +5,8 @@
 // terminar tu acción el balón está en una casilla a la que llega una flecha roja, lo pierdes. Tus compañeros enseñan
 // su desmarque con una flecha de tiza: un pase a esa casilla («al hueco») vale más que un pase al pie.
 // Todo es determinista: el azar solo decide cómo arranca cada situación. Ganar depende de leer la pizarra.
-import type { Career } from './types';
+import type { Career, KeyMoment } from './types';
+import { momentGoalChance } from './sim';
 import { userClub, club, nextFixture } from './league';
 import { hashString, makeRng, type Rng } from './rng';
 
@@ -17,7 +18,7 @@ export type JugadaKind = 'contra' | 'ataque' | 'salida' | 'ultima';
 export type Mod = 'lluvia' | 'viento' | 'cansancio' | 'superioridad';
 export type Role = 'presion' | 'marca' | 'zona' | 'portero';
 export interface Cell { x: number; y: number }
-export interface Mate extends Cell { id: string; name: string; num: number; run?: Cell; noDribble?: boolean }
+export interface Mate extends Cell { id: string; name: string; num: number; run?: Cell; noDribble?: boolean; ref?: string }
 export interface Rival extends Cell { id: string; name: string; num: number; role: Role; mark?: string; row?: number; speed: number; to: Cell }
 export type Status = 'jugando' | 'gol' | 'superada' | 'perdida' | 'parada' | 'agotada';
 
@@ -300,7 +301,8 @@ export function play(prev: Jugada, a: Action, secs = 0): { j: Jugada; beat: Beat
 export const preview = (j: Jugada, a: Action) => play(j, a, 0).beat;
 
 // ——— Generación ———
-interface Names { mates: { name: string; num: number }[]; rivals: { name: string; num: number }[] }
+/** Nombres de la pizarra. `ref`: id del jugador real (en un partido, quien acaba la jugada es quien remata). */
+export interface Names { mates: { name: string; num: number; ref?: string }[]; rivals: { name: string; num: number }[] }
 const GENERIC: Names = {
   mates: ['Ríos', 'Varela', 'Soto', 'Iglesias', 'Mena', 'Cano'].map((name, i) => ({ name, num: [9, 7, 10, 8, 11, 6][i] })),
   rivals: ['Pardo', 'Luque', 'Ferrer', 'Bravo', 'Nieto', 'Rubio', 'Gil', 'Tena'].map((name, i) => ({ name, num: [1, 4, 5, 3, 2, 6, 8, 14][i] })),
@@ -331,11 +333,20 @@ function freeCell(rng: Rng, used: Cell[], xs: [number, number], ys: [number, num
 /** Una situación nueva. Se descarta (y se genera otra) si no tiene solución dentro de sus toques. */
 export function newJugada(seed: number, index: number, names: Names = GENERIC): Jugada {
   const rng = makeRng(hashString(`jugada:${seed}:${index}`));
+  const spec: Spec = { kind: kindsFor(seed)[index], level: index, index, minute: MINUTOS[index], names, mods: true };
+  return solvable(rng, spec);
+}
+
+/** Qué situación generar: tipo, dificultad (0-5) y de dónde salen los nombres. */
+export interface Spec { kind: JugadaKind; level: number; index: number; minute: number; names: Names; mods: boolean }
+
+/** Genera situaciones hasta dar con una que tenga solución dentro de sus toques. */
+export function solvable(rng: Rng, spec: Spec): Jugada {
   for (let attempt = 0; attempt < 60; attempt++) {
-    const j = build(rng, seed, index, names);
+    const j = build(rng, spec);
     if (solve(j)) return j;
   }
-  return build(rng, seed, index, names); // en la práctica no llega: siempre hay alguna con solución
+  return build(rng, spec); // en la práctica no llega: siempre hay alguna con solución
 }
 
 /** Las seis situaciones de un partido: variadas, sin repetir tipo dos veces seguidas y con la última siempre al final. */
@@ -349,15 +360,14 @@ export function kindsFor(seed: number): JugadaKind[] {
   return [...out, 'ultima'];
 }
 
-function build(rng: Rng, seed: number, index: number, names: Names): Jugada {
-  const kind = kindsFor(seed)[index];
-  const level = index; // 0..5: más rivales, menos tiempo y menos margen
-  const mod: Mod | undefined = index >= 2 && kind !== 'ultima' && rng.chance(0.6) ? rng.pick(['lluvia', 'viento', 'cansancio', 'superioridad'] as Mod[]) : undefined;
+function build(rng: Rng, { kind, level, index, minute, names, mods }: Spec): Jugada {
+  // level 0..5: más rivales, menos tiempo y menos margen
+  const mod: Mod | undefined = mods && level >= 2 && kind !== 'ultima' && rng.chance(0.6) ? rng.pick(['lluvia', 'viento', 'cansancio', 'superioridad'] as Mod[]) : undefined;
   const used: Cell[] = [];
   const mates: Mate[] = [], rivals: Rival[] = [];
   const mate = (xs: [number, number], ys: [number, number]) => {
     const n = names.mates[mates.length % names.mates.length];
-    mates.push({ id: `m${mates.length}`, name: n.name, num: n.num, ...freeCell(rng, used, xs, ys) });
+    mates.push({ id: `m${mates.length}`, name: n.name, num: n.num, ...(n.ref ? { ref: n.ref } : {}), ...freeCell(rng, used, xs, ys) });
   };
   let field = 0;
   const rival = (role: Role, xs: [number, number], ys: [number, number], extra: Partial<Rival> = {}) => {
@@ -394,8 +404,10 @@ function build(rng: Rng, seed: number, index: number, names: Names): Jugada {
     rival('zona', [1, 5], [4, 4]);
     if (level >= 1) rival('marca', [2, 4], [4, 5], { mark: mates[3].id });
     if (level >= 3) rival('presion', [0, 6], [5, 6]);
+    // Presión asfixiante: hay que llevarla más arriba y con menos toques
+    if (level >= 4) { goalRow = 2; rival('zona', [1, 5], [3, 3]); }
     rivals.forEach((r) => { if (r.role === 'zona') r.row = r.y; });
-    touches = 5;
+    touches = level >= 5 ? 4 : 5;
   } else {
     mate([2, 4], [4, 5]); mate([0, 1], [2, 4]); mate([5, 6], [2, 4]); mate([2, 4], [2, 3]);
     rival('portero', [3, 3], [0, 0]);
@@ -410,7 +422,7 @@ function build(rng: Rng, seed: number, index: number, names: Names): Jugada {
   }
   if (mod === 'cansancio') clock -= 2;
   const j: Jugada = {
-    index, minute: MINUTOS[index], kind, mod, goalRow, mates, rivals, ball: mates[0].id,
+    index, minute, kind, mod, goalRow, mates, rivals, ball: mates[0].id,
     touches, maxTouches: touches, clock: Math.max(4, Math.round(clock * 10) / 10), chain: 0, pending: 0, timeBonus: 0, status: 'jugando',
   };
   plan(j);
@@ -466,16 +478,60 @@ export function newPartido(mode: Mode, seed: number, names: Names = GENERIC): Pa
 /** Juega una acción del partido. Si la jugada se cierra, se anota (la siguiente se pide con `nextJugada`). */
 export function act(p: Partido, a: Action, secs = 0): { p: Partido; beat: Beat } {
   const { j, beat } = play(p.jugada, a, secs);
-  const next: Partido = { ...p, jugada: j };
-  if (j.status !== 'jugando' && p.jugada.status === 'jugando') {
-    const points = j.result?.points ?? 0;
-    next.outcomes = [...p.outcomes, { minute: j.minute, kind: j.kind, status: j.status, points, text: j.result?.text ?? '' }];
-    next.score = p.score + points;
-    if (j.status === 'gol') next.gf = p.gf + 1;
-    if (j.kind === 'salida' && j.status === 'perdida') next.ga = p.ga + 1; // perderla en tu campo se paga
-    next.done = j.index >= JUGADAS_POR_PARTIDO - 1;
-  }
-  return { p: next, beat };
+  return { p: p.jugada.status === 'jugando' && j.status !== 'jugando' ? recordJugada(p, j) : { ...p, jugada: j }, beat };
+}
+
+/** Anota en el partido una jugada que ya ha terminado (puntos, marcador y si era la última). */
+export function recordJugada(p: Partido, j: Jugada): Partido {
+  if (j.status === 'jugando') return { ...p, jugada: j };
+  const points = j.result?.points ?? 0;
+  return {
+    ...p, jugada: j,
+    outcomes: [...p.outcomes, { minute: j.minute, kind: j.kind, status: j.status, points, text: j.result?.text ?? '' }],
+    score: p.score + points,
+    gf: p.gf + (j.status === 'gol' ? 1 : 0),
+    ga: p.ga + (j.kind === 'salida' && j.status === 'perdida' ? 1 : 0), // perderla en tu campo se paga
+    done: j.index >= JUGADAS_POR_PARTIDO - 1,
+  };
+}
+
+/** Jugada resuelta: gol en ataque o presión superada en la salida. */
+export const solved = (j: Pick<Jugada, 'status'>) => j.status === 'gol' || j.status === 'superada';
+
+// ——— Ocasiones clave de un partido jugado en la pizarra ———
+/**
+ * La situación de la pizarra para la ocasión clave en curso del partido del usuario (o null si no hay ninguna).
+ * Juegan los que están en el campo; la dificultad sube si el rival es mejor o la ocasión es peor.
+ * Determinista: recargar la partida no cambia la pizarra.
+ */
+export function matchMomentJugada(c: Career): { jugada: Jugada; moment: KeyMoment; chance: number; rival: string; mine: string } | null {
+  const live = c.pendingMatch?.live;
+  const m = live?.pizarra?.moment;
+  if (!live || !m) return null;
+  const mineSide = live.pizarra!.side, theirs = mineSide === 'home' ? 'away' : 'home';
+  const me = club(c, live[mineSide].clubId), opp = club(c, live[theirs].clubId);
+  const onPitch = (s: 'home' | 'away') => live[s].lineup.map((id, k) => ({ id, k })).filter(({ k }) => live[s].active[k]);
+  const avg = (s: 'home' | 'away') => { const xs = onPitch(s).map(({ k }) => live[s].eff[k]); return xs.reduce((a, b) => a + b, 0) / Math.max(1, xs.length); };
+  const player = (cl: typeof me, id: string) => cl.squad.find((p) => p.id === id);
+  const order: Record<string, number> = { DC: 0, EXT: 1, MCO: 2, MC: 3, MCD: 4, LAT: 5, DFC: 6, POR: 9 };
+  const defense = m.kind === 'defensa';
+  // Ataque: arranca quien tuvo la ocasión y le acompañan los de arriba; salida: arranca un central
+  const mine = onPitch(mineSide).map(({ id }) => player(me, id)).filter((p): p is NonNullable<typeof p> => !!p && p.pos !== 'POR')
+    .sort((a, b) => (defense ? order[b.pos] - order[a.pos] : (b.id === m.shooterId ? 1 : 0) - (a.id === m.shooterId ? 1 : 0) || order[a.pos] - order[b.pos]));
+  const theirsP = onPitch(theirs).map(({ id }) => player(opp, id)).filter((p): p is NonNullable<typeof p> => !!p)
+    .sort((a, b) => Number(b.pos === 'POR') - Number(a.pos === 'POR') || b.ovr - a.ovr);
+  const names: Names = {
+    mates: mine.map((p) => ({ name: surname(p.name), num: p.number || 0, ref: p.id })),
+    rivals: theirsP.map((p) => ({ name: surname(p.name), num: p.number || 0 })),
+  };
+  if (names.mates.length < 5) names.mates = [...names.mates, ...GENERIC.mates].slice(0, 6);
+  if (names.rivals.length < 8) names.rivals = [...names.rivals, ...GENERIC.rivals].slice(0, 9);
+  const goals = (s: 'home' | 'away') => live[s].goals;
+  const kind: JugadaKind = defense ? 'salida' : m.min >= 80 && goals(mineSide) <= goals(theirs) ? 'ultima' : m.xg >= 0.18 ? 'contra' : 'ataque';
+  const level = Math.max(0, Math.min(5, Math.round((defense ? 4 : 0.5) + (avg(theirs) - avg(mineSide)) / 3 + (0.16 - m.xg) * 10)));
+  const rng = makeRng(hashString(`momento:${c.id}:${c.season}:${c.md}:${m.min}:${m.kind}`));
+  const jugada = solvable(rng, { kind, level, index: 0, minute: m.min, names, mods: false });
+  return { jugada, moment: m, chance: momentGoalChance(m), rival: opp.name, mine: me.name };
 }
 
 export function nextJugada(p: Partido): Partido {

@@ -96,6 +96,8 @@ export interface LiveMatch {
   end: number;                 // final con el añadido
   events: MatchEvent[];
   tally: Record<string, { goals: number; assists: number; saves: number; yellow: number; red: number }>;
+  /** Partido jugado en la pizarra: ocasiones que quedan, la última y la que está en curso. */
+  pizarra?: { side: 'home' | 'away'; attack: number; defend: number; last: number; moment?: KeyMoment };
 }
 
 export interface HalftimeChange {
@@ -108,6 +110,9 @@ export interface HalftimeChange {
 export interface PendingMatch {
   live: LiveMatch;
   rngState: number;
+  stage?: 'halftime' | 'moment';  // dónde está parado (sin definir: en el descanso)
+  half?: 1 | 2;
+  from?: number;                  // minuto desde el que la retransmisión sigue contando
 }
 
 export interface Fixture {
@@ -145,7 +150,7 @@ export interface Cup {
   champion?: string;
 }
 
-export type MatchEventType = 'gol' | 'amarilla' | 'roja' | 'lesion' | 'parada' | 'palo' | 'descanso' | 'final';
+export type MatchEventType = 'gol' | 'amarilla' | 'roja' | 'lesion' | 'parada' | 'palo' | 'descanso' | 'final' | 'ocasion';
 
 export interface MatchEvent {
   min: number;
@@ -157,6 +162,17 @@ export interface MatchEvent {
   assistId?: string;
   penalty?: boolean;
   matches?: number;   // partidos de baja (lesiones)
+  pizarra?: 'ataque' | 'defensa';   // jugada resuelta por el míster en la pizarra
+}
+
+/** Ocasión clave de un partido jugado en la pizarra: el motor se para y el míster la resuelve. */
+export interface KeyMoment {
+  min: number;
+  side: 'home' | 'away';      // quién tiene la ocasión
+  kind: 'ataque' | 'defensa'; // ataque: ocasión tuya; defensa: el rival te presiona la salida
+  shooterId: string;
+  xg: number;
+  conv: number;               // probabilidad de gol que habría tenido simulada
 }
 
 export interface PlayerRating {
