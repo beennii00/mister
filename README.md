@@ -1,5 +1,15 @@
 # MÍSTER — football management roguelike
 
+**▶ Play it: [mister-blond.vercel.app](https://mister-blond.vercel.app)** (public demo, local narrator; the AI narrative runs when self-hosted with an API key)
+
+![Cover](docs/portada.jpg)
+
+| Manager's office | «La última jugada» minigame |
+|---|---|
+| ![Dashboard](docs/despacho.jpg) | ![Minigame](docs/jugada.jpg) |
+
+**Stack:** React 19 · TypeScript · Vite · Express 5 · Vitest (275+ tests) · Claude API (server-side, schema-validated output)
+
 Browser football-management game (UI in Spanish) with a real match engine, consequential decisions, multi-season careers, achievements with a meta-progression layer, and AI-written press coverage grounded in engine facts.
 
 ## Run
